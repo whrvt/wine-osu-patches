@@ -1,0 +1,71 @@
+From 58c85652559d97bf33f9b815ce2648ba6e0b0eb4 Mon Sep 17 00:00:00 2001
+From: NelloKudo <marshnelloosu@gmail.com>
+Date: Sat, 19 Dec 2026 00:32:27 +0100
+Subject: [PATCH] HACK: win32u: Don't update client surfaces on every swap and
+ present.
+
+Pretty much an attempt to revert this logic to Wine 10, 
+after profiling and finding out Wine 12 runs slower on winex11. xd
+
+Wine 10 only updated client surfaces when the window actually changed, 
+but to addres bug 59190, Wine 12 additionally updates them on every swap 
+and present, which seems to costs a lot of extra win32u work per frame...
+
+This makes the surface still get its first update on the first swap, but
+after that it is only updated when the window changes, like back in Wine 10.
+Is it correct? Likely not, but better than nothing.
+---
+ dlls/win32u/window.c      | 10 ++++++++--
+ include/wine/gdi_driver.h |  1 +
+ 2 files changed, 9 insertions(+), 2 deletions(-)
+
+diff --git a/dlls/win32u/window.c b/dlls/win32u/window.c
+index 3f5377b..9953346 100644
+--- a/dlls/win32u/window.c
++++ b/dlls/win32u/window.c
+@@ -384,6 +384,12 @@ static void client_surface_update_locked( struct client_surface *surface )
+     surface->updated = surface->updated || surface->toplevel != toplevel ||
+                        !EqualRect( &surface->virtual_rect, &virtual_rect ) ||
+                        !EqualRect( &surface->monitor_rect, &monitor_rect );
++    surface->update_valid = TRUE;
++}
++
++static void client_surface_update_initial_locked( struct client_surface *surface )
++{
++    if (!surface->update_valid) client_surface_update_locked( surface );
+ }
+ 
+ void update_client_surfaces( HWND hwnd )
+@@ -448,7 +454,7 @@ void client_surface_present( struct client_surface *surface )
+     pthread_mutex_lock( &surfaces_lock );
+     if ((hwnd = surface->hwnd))
+     {
+-        client_surface_update_locked( surface );
++        client_surface_update_initial_locked( surface );
+         if (surface->offscreen) hdc = NtUserGetDCEx( hwnd, 0, DCX_CACHE | DCX_USESTYLE );
+         surface->funcs->present( surface, hdc );
+         if (hdc) NtUserReleaseDC( hwnd, hdc );
+@@ -459,7 +465,7 @@ void client_surface_present( struct client_surface *surface )
+ void client_surface_update( struct client_surface *surface )
+ {
+     pthread_mutex_lock( &surfaces_lock );
+-    if (surface->hwnd) client_surface_update_locked( surface );
++    if (surface->hwnd) client_surface_update_initial_locked( surface );
+     pthread_mutex_unlock( &surfaces_lock );
+ }
+ 
+diff --git a/include/wine/gdi_driver.h b/include/wine/gdi_driver.h
+index 37687f4..0cb7f75 100644
+--- a/include/wine/gdi_driver.h
++++ b/include/wine/gdi_driver.h
+@@ -284,6 +284,7 @@ struct client_surface
+     RECT                               virtual_rect;   /* virtual size and position in the toplevel ancestor, relative to its visible rect */
+     RECT                               monitor_rect;   /* raw physical size and position in the toplevel ancestor, relative to its visible rect */
+     BOOL                               raw;            /* use the raw physical position and size for the host client surface */
++    BOOL                               update_valid;   /* the surface has been updated at least once */
+ };
+ 
+ W32KAPI void *client_surface_create( const struct client_surface_funcs *funcs, HWND hwnd, int format, BOOL raw );
+-- 
+2.56.1
+
