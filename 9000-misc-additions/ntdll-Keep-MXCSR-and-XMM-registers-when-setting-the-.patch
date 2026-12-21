@@ -1,0 +1,63 @@
+From 6e9bdb603e2e5fbdcc469103d6059fd9be113722 Mon Sep 17 00:00:00 2001
+From: William Horvath <william@horvath.blog>
+Date: Mon, 21 Dec 2026 07:13:16 -0700
+Subject: [PATCH 2/2] ntdll: Keep MXCSR and XMM registers when setting the x87
+ state of a WoW64 thread.
+
+The i386 FloatSave area only holds the x87 state, but the floating point
+state of a WoW64 thread is set from the native FXSAVE area, which was
+filled from zeroes. Merge the x87 state into the thread's current state
+instead.
+---
+ dlls/ntdll/unix/thread.c | 28 ++++++++++++++++++++++++++++
+ 1 file changed, 28 insertions(+)
+
+diff --git a/dlls/ntdll/unix/thread.c b/dlls/ntdll/unix/thread.c
+index 9857fca7993..d84e7039c62 100644
+--- a/dlls/ntdll/unix/thread.c
++++ b/dlls/ntdll/unix/thread.c
+@@ -1938,6 +1938,31 @@ NTSTATUS WINAPI NtQueueApcThread( HANDLE handle, PNTAPCFUNC func, ULONG_PTR arg1
+ }
+ 
+ 
++/***********************************************************************
++ *              merge_wow64_x87_state
++ *
++ * The i386 FloatSave area only holds the x87 state, but in a WoW64 thread the floating
++ * point state is set from the native context, whose FltSave is a full FXSAVE area.
++ * Fill in the rest of it (MXCSR, XMM registers) from the thread's current state, so
++ * that setting only CONTEXT_I386_FLOATING_POINT doesn't clear them.
++ */
++static void merge_wow64_x87_state( HANDLE handle, struct context_data *native, const I386_CONTEXT *context )
++{
++    DWORD flags = context->ContextFlags & ~CONTEXT_i386;
++    AMD64_CONTEXT current;
++    BOOL self;
++
++    if (!(flags & CONTEXT_I386_FLOATING_POINT) || (flags & CONTEXT_I386_EXTENDED_REGISTERS)) return;
++
++    current.ContextFlags = CONTEXT_AMD64_FLOATING_POINT;
++    if (get_thread_context( handle, &current, &self, IMAGE_FILE_MACHINE_AMD64 ) || self) return;
++    if (!(current.ContextFlags & CONTEXT_AMD64_FLOATING_POINT)) return;
++
++    fpu_to_fpux( &current.FltSave, &context->FloatSave );
++    memcpy( native->fp.x86_64_regs.fpregs, &current.FltSave, sizeof(native->fp.x86_64_regs.fpregs) );
++}
++
++
+ /***********************************************************************
+  *              set_thread_context
+  */
+@@ -1951,6 +1976,9 @@ NTSTATUS set_thread_context( HANDLE handle, const void *context, BOOL *self, USH
+     if (machine != native_machine)
+         context_to_server( &server_contexts[count++], machine, context, machine );
+ 
++    if (native_machine == IMAGE_FILE_MACHINE_AMD64 && machine == IMAGE_FILE_MACHINE_I386)
++        merge_wow64_x87_state( handle, &server_contexts[0], context );
++
+     for (i = 0; i < count; i++)
+     {
+         unsigned int *flags_ptr;
+-- 
+2.56.1
+

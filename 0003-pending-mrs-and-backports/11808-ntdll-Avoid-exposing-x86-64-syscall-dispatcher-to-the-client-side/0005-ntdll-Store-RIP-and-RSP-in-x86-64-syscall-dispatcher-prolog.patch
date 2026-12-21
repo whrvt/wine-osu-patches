@@ -1,0 +1,112 @@
+From 1beb9939e6db6dc9b4ef168a3c8fde653aae651e Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Mon, 31 Aug 2026 16:37:05 +0200
+Subject: [PATCH] ntdll: Store RIP and RSP in x86-64 syscall dispatcher prolog.
+
+And don't modify the stack in the process.
+---
+ dlls/ntdll/unix/signal_x86_64.c | 42 ++++++++++++++++-----------------
+ 1 file changed, 20 insertions(+), 22 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 29de1120d97..0d57ad9b6a9 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -3042,15 +3042,19 @@ __ASM_GLOBAL_FUNC( signal_start_thread,
+ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") ":\n\t"
+                    "movq %gs:0x378,%rcx\n\t"       /* thread_data->syscall_frame */
+-                   "popq 0x70(%rcx)\n\t"           /* frame->rip */
+-                   __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
++                   "leaq 8(%rsp),%r11\n\t"
++                   "movq %r11,0x88(%rcx)\n\t"      /* frame->rsp */
++                   "movq (%rsp),%r11\n\t"
++                   /* Legends of Runeterra hooks the first system call return instruction, and
++                    * depends on us returning to it. Adjust the return address accordingly. */
++                   "leaq -0xb(%r11),%r11\n\t"
++                   "movq %r11,0x70(%rcx)\n\t"      /* frame->rip */
+                    __ASM_CFI_REG_IS_AT2(rip, rcx, 0xf0,0x00)
+-                   "pushfq\n\t"
+-                   __ASM_CFI(".cfi_adjust_cfa_offset 8\n\t")
+-                   "popq 0x80(%rcx)\n\t"
+-                   __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
++                   __ASM_CFI_CFA_IS_AT2(rcx, 0x88, 0x01)
+                    "movl $0,0xb4(%rcx)\n\t"        /* frame->restore_flags */
+                    __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") ":\n\t"
++                   "pushfq\n\t"
++                   "popq 0x80(%rcx)\n\t"
+                    "movq %rbx,0x08(%rcx)\n\t"
+                    __ASM_CFI_REG_IS_AT1(rbx, rcx, 0x08)
+                    "movq %rdx,0x18(%rcx)\n\t"
+@@ -3067,16 +3071,11 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "movq %r15,0x68(%rcx)\n\t"
+                    __ASM_CFI_REG_IS_AT2(r15, rcx, 0xe8, 0x00)
+                    "movw %cs,0x78(%rcx)\n\t"
+-                   "movq %rsp,0x88(%rcx)\n\t"
+-                   __ASM_CFI_CFA_IS_AT2(rcx, 0x88, 0x01)
+                    "movw %ss,0x90(%rcx)\n\t"
+                    "movq %rbp,0x98(%rcx)\n\t"
+                    __ASM_CFI_REG_IS_AT2(rbp, rcx, 0x98, 0x01)
+                    "movq %gs:0x30,%r13\n\t"        /* teb */
+                    "movl %eax,0xb0(%rcx)\n\t"      /* frame->syscall_id */
+-                   /* Legends of Runeterra hooks the first system call return instruction, and
+-                    * depends on us returning to it. Adjust the return address accordingly. */
+-                   "subq $0xb,0x70(%rcx)\n\t"
+                    "cmpb $0,0x7ffe0285\n\t"        /* user_shared_data->ProcessorFeatures[PF_XSAVE_ENABLED] */
+                    "jz 2f\n\t"
+                    "movl 0x7ffe03d8,%eax\n\t"      /* user_shared_data->XState.EnabledFeatures */
+@@ -3124,7 +3123,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI_REG_IS_AT1(r14, rbp, 0x48)
+                    __ASM_CFI_REG_IS_AT1(r15, rbp, 0x50)
+                    __ASM_CFI_REG_IS_AT1(rbp, rbp, 0x00)
+-                   "leaq 0x28(%rsp),%r15\n\t"      /* 5th argument */
++                   "leaq 0x30(%rsp),%r15\n\t"      /* 5th argument */
+                    /* switch to kernel stack */
+                    "movq %rcx,%rsp\n\t"
+                    /* we're now on the kernel stack, stitch unwind info with previous frame */
+@@ -3393,13 +3392,12 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_return,
+ 
+ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_instrumentation,
+                    "movq %gs:0x378,%rcx\n\t"       /* thread_data->syscall_frame */
+-                   "popq 0x70(%rcx)\n\t"           /* frame->rip */
+-                   __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
++                   "leaq 8(%rsp),%r11\n\t"
++                   "movq %r11,0x88(%rcx)\n\t"      /* frame->rsp */
++                   "movq (%rsp),%r11\n\t"
++                   "leaq -0xb(%r11),%r11\n\t"
++                   "movq %r11,0x70(%rcx)\n\t"      /* frame->rip */
+                    __ASM_CFI_REG_IS_AT2(rip, rcx, 0xf0,0x00)
+-                   "pushfq\n\t"
+-                   __ASM_CFI(".cfi_adjust_cfa_offset 8\n\t")
+-                   "popq 0x80(%rcx)\n\t"
+-                   __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
+                    "movl $0x10000,0xb4(%rcx)\n\t"    /* frame->restore_flags <- RESTORE_FLAGS_INSTRUMENTATION */
+                    "jmp " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") )
+ 
+@@ -3410,10 +3408,12 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_instrumentation,
+ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") ":\n\t"
+                    "movq %gs:0x378,%rax\n\t"       /* thread_data->syscall_frame */
++                   "leaq 8(%rsp),%r11\n\t"
++                   "movq %r11,0x88(%rax)\n\t"      /* frame->rsp */
++                   "movl $0x20000,0xb4(%rax)\n\t"  /* frame->restore_flags <- RESTORE_FLAGS_INCOMPLETE_FRAME_CONTEXT */
+                    "popq 0x70(%rax)\n\t"           /* frame->rip */
+-                   __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
+                    __ASM_CFI_REG_IS_AT2(rip, rax, 0xf0,0x00)
+-                   "movl $0x20000,0xb4(%rax)\n\t"  /* frame->restore_flags <- RESTORE_FLAGS_INCOMPLETE_FRAME_CONTEXT */
++                   __ASM_CFI_CFA_IS_AT2(rax, 0x88, 0x01)
+                    __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") ":\n\t"
+                    "movq %rbx,0x08(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT1(rbx, rax, 0x08)
+@@ -3429,8 +3429,6 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI_REG_IS_AT2(r14, rax, 0xe0, 0x00)
+                    "movq %r15,0x68(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT2(r15, rax, 0xe8, 0x00)
+-                   "movq %rsp,0x88(%rax)\n\t"
+-                   __ASM_CFI_CFA_IS_AT2(rax, 0x88, 0x01)
+                    "movq %rbp,0x98(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT2(rbp, rax, 0x98, 0x01)
+                    "movq %gs:0x30,%r13\n\t"
+-- 
+GitLab
+

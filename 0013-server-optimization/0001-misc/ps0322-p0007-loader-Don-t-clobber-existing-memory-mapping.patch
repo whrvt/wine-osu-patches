@@ -63,14 +63,14 @@ it fails entirely if there exist *any* overlapping memory mappings.
 
 Signed-off-by: Jinoh Kang <jinoh.kang.kr@gmail.com>
 ---
- loader/preloader.c | 392 +++++++++++++++++++++++++++++++++++++++++++++++++----
- 1 file changed, 369 insertions(+), 23 deletions(-)
+ loader/preloader.c | 384 ++++++++++++++++++++++++++++++++++++++++++---
+ 1 file changed, 365 insertions(+), 19 deletions(-)
 
 diff --git a/loader/preloader.c b/loader/preloader.c
-index 868223081f6..6773e3ef9df 100644
+index f59d52a6e2f..1b901b0a4ba 100644
 --- a/loader/preloader.c
 +++ b/loader/preloader.c
-@@ -188,6 +188,31 @@ struct preloader_state
+@@ -187,6 +187,31 @@ struct preloader_state
      struct stackarg_info s;
  };
  
@@ -102,7 +102,7 @@ index 868223081f6..6773e3ef9df 100644
  /*
   * The __bb_init_func is an empty function only called when file is
   * compiled with gcc flags "-fprofile-arcs -ftest-coverage".  This
-@@ -748,6 +773,17 @@ static inline void *wld_memmove( void *dest, const void *src, size_t len )
+@@ -747,6 +772,17 @@ static inline void *wld_memmove( void *dest, const void *src, size_t len )
      return dest;
  }
  
@@ -120,7 +120,7 @@ index 868223081f6..6773e3ef9df 100644
  /*
   * parse_ul - parse an unsigned long number with given radix
   *
-@@ -1595,6 +1631,333 @@ static void set_process_name( int argc, char *argv[] )
+@@ -1594,6 +1630,329 @@ static void set_process_name( int argc, char *argv[] )
      for (i = 1; i < argc; i++) argv[i] -= off;
  }
  
@@ -438,11 +438,7 @@ index 868223081f6..6773e3ef9df 100644
 +        else if (map_reserve_unmapped_range( vma_list, preload_info[i].addr, preload_info[i].size ) < 0)
 +        {
 +            /* don't warn for low 64k */
-+            if (preload_info[i].addr >= (void *)0x10000
-+#ifdef __aarch64__
-+                && preload_info[i].addr < (void *)0x7fffffffff /* ARM64 address space might end here*/
-+#endif
-+            )
++            if (preload_info[i].addr >= (void *)0x10000)
 +                wld_printf( "preloader: Warning: failed to reserve range %p-%p\n",
 +                            preload_info[i].addr, (char *)preload_info[i].addr + preload_info[i].size );
 +            remove_preload_range( i );
@@ -454,7 +450,7 @@ index 868223081f6..6773e3ef9df 100644
  
  /*
   *  wld_start
-@@ -1611,6 +1974,7 @@ void* __attribute__((retain,used)) wld_start( void **stack )
+@@ -1610,6 +1969,7 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      struct wld_link_map main_binary_map, ld_so_map;
      struct wine_preload_info **wine_main_preload_info;
      struct preloader_state state = { 0 };
@@ -462,7 +458,7 @@ index 868223081f6..6773e3ef9df 100644
  
      parse_stackargs( &state.s, *stack );
  
-@@ -1639,29 +2003,9 @@ void* __attribute__((retain,used)) wld_start( void **stack )
+@@ -1638,25 +1998,9 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      /* reserve memory that Wine needs */
      reserve = stackargs_getenv( &state.s, "WINEPRELOADRESERVE" );
      if (reserve) preload_reserve( reserve );
@@ -478,11 +474,7 @@ index 868223081f6..6773e3ef9df 100644
 -                           MAP_FIXED | MAP_PRIVATE | MAP_ANON | MAP_NORESERVE, -1, 0 ) == (void *)-1)
 -        {
 -            /* don't warn for low 64k */
--            if (preload_info[i].addr >= (void *)0x10000
--#ifdef __aarch64__
--                && preload_info[i].addr < (void *)0x7fffffffff /* ARM64 address space might end here*/
--#endif
--            )
+-            if (preload_info[i].addr >= (void *)0x10000)
 -                wld_printf( "preloader: Warning: failed to reserve range %p-%p\n",
 -                            preload_info[i].addr, (char *)preload_info[i].addr + preload_info[i].size );
 -            remove_preload_range( i );
@@ -495,7 +487,7 @@ index 868223081f6..6773e3ef9df 100644
  
      /* add an executable page at the top of the address space to defeat
       * broken no-exec protections that play with the code selector limit */
-@@ -1722,6 +2066,8 @@ void* __attribute__((retain,used)) wld_start( void **stack )
+@@ -1717,6 +2061,8 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      }
  #endif
  

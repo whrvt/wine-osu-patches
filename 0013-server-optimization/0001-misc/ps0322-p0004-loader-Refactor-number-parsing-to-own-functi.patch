@@ -22,7 +22,7 @@ Notes:
  1 file changed, 46 insertions(+), 16 deletions(-)
 
 diff --git a/loader/preloader.c b/loader/preloader.c
-index 11111111111..11111111111 100644
+index 8cb6464821c..3ec4251dc4c 100644
 --- a/loader/preloader.c
 +++ b/loader/preloader.c
 @@ -68,6 +68,7 @@
@@ -33,7 +33,7 @@ index 11111111111..11111111111 100644
  #include <sys/types.h>
  #include <sys/stat.h>
  #include <fcntl.h>
-@@ -720,6 +721,42 @@ static inline void *wld_memmove( void *dest, const void *src, size_t len )
+@@ -724,6 +725,42 @@ static inline void *wld_memmove( void *dest, const void *src, size_t len )
      return dest;
  }
  
@@ -76,7 +76,7 @@ index 11111111111..11111111111 100644
  /*
   * wld_printf - just the basics
   *
-@@ -1413,27 +1450,20 @@ found:
+@@ -1417,27 +1454,20 @@ found:
   */
  static void preload_reserve( const char *str )
  {
@@ -97,23 +97,22 @@ index 11111111111..11111111111 100644
 -        else if (*p == '-')
 -        {
 -            if (!first) goto error;
--            start = (void *)(result & ~page_mask);
+-            start = (void *)(result & ~granularity_mask);
 -            result = 0;
 -            first = 0;
 -        }
 -        else goto error;
-+        start = (void *)(result & ~page_mask);
++        start = (void *)(result & ~granularity_mask);
 +        result = parse_ul( p + 1, &p, 16, NULL );
 +        if (*p) goto error;
-+        end = (void *)((result + page_mask) & ~page_mask);
++        end = (void *)((result + granularity_mask) & ~granularity_mask);
      }
--    if (!first) end = (void *)((result + page_mask) & ~page_mask);
+-    if (!first) end = (void *)((result + granularity_mask) & ~granularity_mask);
 -    else if (result) goto error;  /* single value '0' is allowed */
 +    else if (*p || result) goto error;  /* single value '0' is allowed */
  
      /* sanity checks */
      if (end <= start) start = end = NULL;
-
 -- 
 0.0.0
 

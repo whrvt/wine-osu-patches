@@ -10,11 +10,11 @@ Subject: [PATCH] ntdll/tests: Add tests for NtSetInformationProcess(
  2 files changed, 309 insertions(+)
 
 diff --git a/dlls/ntdll/tests/info.c b/dlls/ntdll/tests/info.c
-index 7741293d815..12b785dbc22 100644
+index 84e54a60f1f..2930eb43fd6 100644
 --- a/dlls/ntdll/tests/info.c
 +++ b/dlls/ntdll/tests/info.c
-@@ -4087,6 +4087,279 @@ static void test_processor_idle_cycle_time(void)
-     ok( size == cpu_count * sizeof(*buffer), "got %#lx.\n", size );
+@@ -4674,6 +4674,279 @@ static void test_process_parameters_flags( int argc, char **argv )
+     RegDeleteKeyA( HKEY_LOCAL_MACHINE, keyname );
  }
  
 +static DWORD WINAPI test_set_process_tls_info_thread(void *param)
@@ -293,17 +293,17 @@ index 7741293d815..12b785dbc22 100644
  START_TEST(info)
  {
      char **argv;
-@@ -4167,4 +4440,5 @@ START_TEST(info)
-     test_process_token(argc, argv);
+@@ -4758,4 +5031,5 @@ START_TEST(info)
      test_process_id();
      test_processor_idle_cycle_time();
+     test_process_parameters_flags(argc, argv);
 +    test_set_process_tls_info();
  }
 diff --git a/include/winternl.h b/include/winternl.h
-index bc3ef12bc0d..d3496157783 100644
+index 94d044d8335..61b9a4701ba 100644
 --- a/include/winternl.h
 +++ b/include/winternl.h
-@@ -2668,6 +2668,41 @@ typedef struct _PROCESS_CYCLE_TIME_INFORMATION {
+@@ -2821,6 +2821,41 @@ typedef struct _PROCESS_CYCLE_TIME_INFORMATION {
      ULONGLONG   CurrentCycleCount;
  } PROCESS_CYCLE_TIME_INFORMATION, *PPROCESS_CYCLE_TIME_INFORMATION;
  

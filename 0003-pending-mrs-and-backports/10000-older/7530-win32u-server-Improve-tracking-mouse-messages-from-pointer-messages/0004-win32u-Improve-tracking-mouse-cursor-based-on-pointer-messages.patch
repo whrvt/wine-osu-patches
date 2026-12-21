@@ -13,10 +13,10 @@ Subject: [PATCH] win32u: Improve tracking mouse cursor based on pointer
  5 files changed, 134 insertions(+), 19 deletions(-)
 
 diff --git a/dlls/win32u/defwnd.c b/dlls/win32u/defwnd.c
-index 0cbb41d8604..83ad8fb983b 100644
+index f44bd343f72..24d74e600e2 100644
 --- a/dlls/win32u/defwnd.c
 +++ b/dlls/win32u/defwnd.c
-@@ -2732,6 +2732,12 @@ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
+@@ -2755,6 +2755,12 @@ LRESULT default_window_proc( HWND hwnd, UINT msg, WPARAM wparam, LPARAM lparam,
          f10_key = menu_sys_key = 0;
          break;
  
@@ -30,11 +30,11 @@ index 0cbb41d8604..83ad8fb983b 100644
          if (wparam == VK_F10) f10_key = VK_F10;
          break;
 diff --git a/dlls/win32u/input.c b/dlls/win32u/input.c
-index ad4ba4d77c5..f464892cdc0 100644
+index f1a5b9b06f7..6205c7bf6e0 100644
 --- a/dlls/win32u/input.c
 +++ b/dlls/win32u/input.c
-@@ -2596,6 +2596,18 @@ BOOL WINAPI NtUserIsMouseInPointerEnabled(void)
-     return FALSE;
+@@ -2766,6 +2766,18 @@ BOOL is_mouse_in_pointer_enabled( HWND hwnd )
+     return ReadNoFence( &enable_mouse_in_pointer ) == 1;
  }
  
 +void update_mouse_state_from_pointer( HWND hwnd, UINT msg, unsigned int pointer_id )
@@ -53,23 +53,23 @@ index ad4ba4d77c5..f464892cdc0 100644
  {
      GUITHREADINFO info;
 diff --git a/dlls/win32u/win32u_private.h b/dlls/win32u/win32u_private.h
-index b4738ed6b16..7aec52ec964 100644
+index 67bd4974f26..bd285236afb 100644
 --- a/dlls/win32u/win32u_private.h
 +++ b/dlls/win32u/win32u_private.h
-@@ -104,6 +104,7 @@ extern void update_mouse_tracking_info( HWND hwnd );
+@@ -111,6 +111,7 @@ extern void update_current_mouse_window( HWND hwnd, INT hittest, POINT pos );
  extern BOOL process_wine_clipcursor( HWND hwnd, UINT flags, BOOL reset );
  extern BOOL clip_fullscreen_window( HWND hwnd, BOOL reset );
- extern USHORT map_scan_to_kbd_vkey( USHORT scan, HKL layout );
+ extern USHORT map_scan_to_kbd_vkey( USHORT scan, HKL layout, UINT *mapped );
 +void update_mouse_state_from_pointer( HWND hwnd, UINT msg, unsigned int pointer_id );
- 
- /* menu.c */
- extern UINT draw_nc_menu_bar( HDC hdc, RECT *rect, HWND hwnd );
+ extern void destroy_thread_pointers(void);
+ extern BOOL process_pointer_message( MSG *msg, UINT hw_id, const struct hardware_msg_data *msg_data );
+ extern void update_pointer_from_msg( POINTER_INPUT_TYPE type, const MSG *msg );
 diff --git a/server/protocol.def b/server/protocol.def
-index 4f712b4e4e6..48f812b2e04 100644
+index c764486fa49..8ca8a1016a6 100644
 --- a/server/protocol.def
 +++ b/server/protocol.def
-@@ -2311,6 +2311,14 @@ enum message_type
- #define SEND_HWMSG_INJECTED    0x01
+@@ -2469,6 +2469,14 @@ enum message_type
+ #define SEND_HWMSG_RAWINPUT    0x02  /* don't generate WM_INPUT x / y updates */
  
  
 +/* Control generating of mouse events from pointer events. */
@@ -84,11 +84,11 @@ index 4f712b4e4e6..48f812b2e04 100644
  @REQ(get_message)
      unsigned int    flags;     /* PM_* flags */
 diff --git a/server/queue.c b/server/queue.c
-index 0d468c98b7f..d6643072014 100644
+index a17768afd3c..78ae4e23616 100644
 --- a/server/queue.c
 +++ b/server/queue.c
-@@ -100,6 +100,15 @@ struct timer
-     lparam_t        lparam;    /* lparam for message */
+@@ -112,6 +112,15 @@ struct attachment
+     struct msg_queue *queue_to;
  };
  
 +struct pointer_state
@@ -103,23 +103,23 @@ index 0d468c98b7f..d6643072014 100644
  struct thread_input
  {
      struct object          obj;           /* object header */
-@@ -108,6 +117,7 @@ struct thread_input
-     int                    caret_state;   /* caret on/off state */
-     struct list            msg_list;      /* list of hardware messages */
+@@ -122,6 +131,7 @@ struct thread_input
+     struct list            attachments;
+     timeout_t              user_time;     /* time of last user input */
      unsigned char          desktop_keystate[256]; /* desktop keystate when keystate was synced */
 +    struct pointer_state   pointer_state;
      input_shm_t           *shared;        /* thread input in session shared memory */
  };
  
-@@ -250,6 +260,7 @@ static struct thread_input *create_thread_input( struct thread *thread )
-     {
-         list_init( &input->msg_list );
+@@ -228,6 +238,7 @@ static struct thread_input *create_thread_input( struct desktop *desktop )
+         list_init( &input->attachments );
+         input->user_time = 0;
          input->shared = NULL;
 +        input->pointer_state.pointer_id = ~0u;
  
-         if (!(input->desktop = get_thread_desktop( thread, 0 /* FIXME: access rights */ )))
-         {
-@@ -2567,19 +2578,25 @@ struct pointer
+         memcpy( input->desktop_keystate, (const void *)input->desktop->shared->keystate,
+                 sizeof(input->desktop_keystate) );
+@@ -2538,19 +2549,25 @@ struct pointer
      user_handle_t win;
      int primary;
      union hw_input input;
@@ -146,7 +146,7 @@ index 0d468c98b7f..d6643072014 100644
      list_add_tail( &desktop->pointers, &pointer->entry );
  
      return pointer;
-@@ -2601,7 +2618,77 @@ static void queue_mouse_message_from_pointer( struct desktop *desktop, unsigned
+@@ -2572,7 +2589,77 @@ static void queue_mouse_message_from_pointer( struct desktop *desktop, unsigned
      msg->y         = y;
  
      if (!send_hook_ll_message( desktop, msg, WH_MOUSE_LL, 0, NULL ))
@@ -225,8 +225,8 @@ index 0d468c98b7f..d6643072014 100644
  }
  
  static void queue_pointer_message( struct pointer *pointer, int repeated );
-@@ -2625,40 +2712,33 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
-     const desktop_shm_t *desktop_shm = desktop->shared;
+@@ -2596,40 +2683,33 @@ static void queue_pointer_message( struct pointer *pointer, int repeated )
+     desktop_shm_t *desktop_shm = desktop->shared;
      const union hw_input *input = &pointer->input;
      unsigned int i, wparam = input->hw.wparam;
 -    timeout_t time = get_tick_count();
@@ -275,7 +275,7 @@ index 0d468c98b7f..d6643072014 100644
  
      if (input->hw.msg != WM_POINTERUP)
      {
-@@ -2707,7 +2787,7 @@ static void queue_custom_hardware_message( struct desktop *desktop, user_handle_
+@@ -2678,7 +2758,7 @@ static void queue_custom_hardware_message( struct desktop *desktop, user_handle_
  
      if (input->hw.msg == WM_POINTERDOWN || input->hw.msg == WM_POINTERUP || input->hw.msg == WM_POINTERUPDATE)
      {
@@ -284,11 +284,10 @@ index 0d468c98b7f..d6643072014 100644
          if (pointer->timeout) remove_timeout_user( pointer->timeout );
          pointer->input = *input;
          pointer->win = win;
-@@ -4270,6 +4350,14 @@ DECL_HANDLER(get_cursor_history)
-          for (i = 0; i < count; i++)
+@@ -4143,6 +4223,14 @@ DECL_HANDLER(get_cursor_history)
              pos[i] = cursor_history[(i + cursor_history_latest) % ARRAY_SIZE(cursor_history)];
  }
-+
+ 
 +DECL_HANDLER(track_mouse_from_pointer)
 +{
 +    struct msg_queue *queue = get_current_queue();
@@ -296,9 +295,10 @@ index 0d468c98b7f..d6643072014 100644
 +    if (queue && check_queue_input_window( queue, req->win ))
 +        track_mouse_message_from_pointer( queue->input, req->pointer_id, req->msg );
 +}
- 
++
  DECL_HANDLER(get_rawinput_buffer)
  {
+     const size_t align = is_machine_64bit( current->process->machine ) ? 7 : 3;
 -- 
 GitLab
 

@@ -1,8 +1,10 @@
-From 881511d2fcafe23eafe5f12c6adcb850d18ed2ba Mon Sep 17 00:00:00 2001
+From ca6bba03b4040319a57cabb72d6a88e58a5dc148 Mon Sep 17 00:00:00 2001
 From: Dmitry Timoshkov <dmitry@baikal.ru>
 Date: Tue, 14 May 2024 14:46:12 +0300
 Subject: [PATCH] server: For a CS_PARENTDC child use parent for visible region
  calculations.
+
+This is a preparational patch, fixes in the final patch depend on it.
 
 Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
 ---
@@ -10,10 +12,10 @@ Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
  1 file changed, 12 insertions(+)
 
 diff --git a/server/window.c b/server/window.c
-index d36d54e3c9c..b42f4de1049 100644
+index f77b86896b9..c95b2dbf748 100644
 --- a/server/window.c
 +++ b/server/window.c
-@@ -1425,6 +1425,18 @@ static struct region *crop_region_to_win_rect( struct window *win, struct region
+@@ -1457,6 +1457,18 @@ static struct region *crop_region_to_win_rect( struct window *win, struct region
      struct region *tmp;
  
      if (!get_window_visible_rect( win, &rect, frame )) return NULL;

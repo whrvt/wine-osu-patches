@@ -10,13 +10,13 @@ STAGING_AUDIO_DURATION (units: usecs*10)
 
 Also, silence pcm.c underrun errors.
 ---
- dlls/mmdevapi/client.c     | 49 ++++++++++++++++++++++++++++++++++++----------
- dlls/winealsa.drv/alsa.c   | 30 +++++++++++++++++++---------
- dlls/winepulse.drv/pulse.c | 25 +++++++++++++++++++++--
+ dlls/mmdevapi/client.c     | 49 ++++++++++++++++++++++++++++++--------
+ dlls/winealsa.drv/alsa.c   | 30 ++++++++++++++++-------
+ dlls/winepulse.drv/pulse.c | 25 +++++++++++++++++--
  3 files changed, 83 insertions(+), 21 deletions(-)
 
 diff --git a/dlls/mmdevapi/client.c b/dlls/mmdevapi/client.c
-index d4d3e82b466..719cecbcf0d 100644
+index e22dae1b2dd..9251ead093d 100644
 --- a/dlls/mmdevapi/client.c
 +++ b/dlls/mmdevapi/client.c
 @@ -89,10 +89,12 @@ static inline struct audio_client *impl_from_IAudioStreamVolume(IAudioStreamVolu
@@ -109,19 +109,19 @@ index d4d3e82b466..719cecbcf0d 100644
      if (!format)
          return E_POINTER;
  
--    period = period_frames * (REFERENCE_TIME)10000000 / format->nSamplesPerSec;
+-    period = MulDiv(period_frames, 10000000, format->nSamplesPerSec);
 +    penv = getenv("STAGING_AUDIO_PERIOD");
 +    if (penv && (periodval = atoi(penv)) >= 0) { // Custom
 +        period = periodval;
 +        TRACE("Audio period set to %d.\n", periodval);
 +    } else { // Default
-+        period = period_frames * (REFERENCE_TIME)10000000 / format->nSamplesPerSec;
++        period = MulDiv(period_frames, 10000000, format->nSamplesPerSec);
 +    }
  
      return stream_init(This, FALSE, AUDCLNT_SHAREMODE_SHARED, flags, 0, period, format, session_guid);
  }
 diff --git a/dlls/winealsa.drv/alsa.c b/dlls/winealsa.drv/alsa.c
-index 4ad83bdba05..b9a636e365b 100644
+index fb00809bee3..ca9bbb9fb16 100644
 --- a/dlls/winealsa.drv/alsa.c
 +++ b/dlls/winealsa.drv/alsa.c
 @@ -82,10 +82,10 @@ struct alsa_stream
@@ -196,7 +196,7 @@ index 4ad83bdba05..b9a636e365b 100644
              WARN("Recover failed: %d (%s)\n", ret, snd_strerror(ret));
              return;
 diff --git a/dlls/winepulse.drv/pulse.c b/dlls/winepulse.drv/pulse.c
-index 7d330a45e6e..a99a8de5ea3 100644
+index 97f6d7a7d1d..0a41037c1cb 100644
 --- a/dlls/winepulse.drv/pulse.c
 +++ b/dlls/winepulse.drv/pulse.c
 @@ -775,8 +775,9 @@ static void pulse_probe_settings(pa_mainloop *ml, pa_context *ctx, int render, c

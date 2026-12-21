@@ -15,14 +15,14 @@ Subject: [PATCH 9/9] ntdll: Create and use hypervisor shared data page for Qpc.
  server/directory.c             |  3 ++
  server/fd.c                    | 22 +++++++++-
  server/file.h                  | 10 +++++
- server/mapping.c               | 14 +++++++
- 12 files changed, 196 insertions(+), 2 deletions(-)
+ server/mapping.c               | 17 ++++++++
+ 12 files changed, 199 insertions(+), 2 deletions(-)
 
 diff --git a/dlls/ntdll/ntdll_misc.h b/dlls/ntdll/ntdll_misc.h
-index 11111111111..11111111111 100644
+index 53ea98fb722..2b8b87aacb8 100644
 --- a/dlls/ntdll/ntdll_misc.h
 +++ b/dlls/ntdll/ntdll_misc.h
-@@ -90,6 +90,14 @@ extern const WCHAR system_dir[];
+@@ -98,6 +98,14 @@ extern const WCHAR windows_dir[];
  
  extern void (FASTCALL *pBaseThreadInitThunk)(DWORD,LPTHREAD_START_ROUTINE,void *);
  
@@ -36,12 +36,12 @@ index 11111111111..11111111111 100644
 +extern struct hypervisor_shared_data *hypervisor_shared_data;
  extern struct _KUSER_SHARED_DATA *user_shared_data;
  
- extern int CDECL NTDLL__vsnprintf( char *str, SIZE_T len, const char *format, va_list args );
+ #ifdef _WIN64
 diff --git a/dlls/ntdll/thread.c b/dlls/ntdll/thread.c
-index 11111111111..11111111111 100644
+index 9685ebab704..3dc97d8b782 100644
 --- a/dlls/ntdll/thread.c
 +++ b/dlls/ntdll/thread.c
-@@ -36,6 +36,7 @@ WINE_DECLARE_DEBUG_CHANNEL(relay);
+@@ -35,6 +35,7 @@ WINE_DECLARE_DEBUG_CHANNEL(relay);
  WINE_DECLARE_DEBUG_CHANNEL(pid);
  WINE_DECLARE_DEBUG_CHANNEL(timestamp);
  
@@ -50,10 +50,10 @@ index 11111111111..11111111111 100644
  
  struct debug_info
 diff --git a/dlls/ntdll/time.c b/dlls/ntdll/time.c
-index 11111111111..11111111111 100644
+index 4ebb245af12..abf6cf04fef 100644
 --- a/dlls/ntdll/time.c
 +++ b/dlls/ntdll/time.c
-@@ -378,6 +378,14 @@ LONGLONG WINAPI RtlGetSystemTimePrecise( void )
+@@ -377,6 +377,14 @@ LONGLONG WINAPI RtlGetSystemTimePrecise( void )
      return ret;
  }
  
@@ -68,7 +68,7 @@ index 11111111111..11111111111 100644
  /******************************************************************************
   *  RtlQueryPerformanceCounter   [NTDLL.@]
   */
-@@ -399,6 +407,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter
+@@ -398,6 +406,9 @@ BOOL WINAPI DECLSPEC_HOTPATCH RtlQueryPerformanceCounter( LARGE_INTEGER *counter
              tsc = __rdtsc();
          }
  
@@ -79,22 +79,22 @@ index 11111111111..11111111111 100644
          return TRUE;
      }
 diff --git a/dlls/ntdll/unix/loader.c b/dlls/ntdll/unix/loader.c
-index 11111111111..11111111111 100644
+index c93be4df200..8f3c20eb2eb 100644
 --- a/dlls/ntdll/unix/loader.c
 +++ b/dlls/ntdll/unix/loader.c
-@@ -2077,6 +2077,7 @@ static void start_main_thread(void)
-     dbg_init();
-     startup_info_size = server_init_process();
+@@ -1848,6 +1848,7 @@ static void start_main_thread(void)
+ 
+     server_init_process( data );
      virtual_map_user_shared_data();
 +    virtual_map_hypervisor_shared_data();
      init_cpu_info();
      init_files();
      init_startup_info();
 diff --git a/dlls/ntdll/unix/system.c b/dlls/ntdll/unix/system.c
-index 11111111111..11111111111 100644
+index 79af9da8399..8e0e5e451e7 100644
 --- a/dlls/ntdll/unix/system.c
 +++ b/dlls/ntdll/unix/system.c
-@@ -3413,6 +3413,18 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
+@@ -4103,6 +4103,18 @@ NTSTATUS WINAPI NtQuerySystemInformation( SYSTEM_INFORMATION_CLASS class,
          break;
      }
  
@@ -111,33 +111,33 @@ index 11111111111..11111111111 100644
 +    }
 +
      default:
- 	FIXME( "(0x%08x,%p,0x%08x,%p) stub\n", class, info, (int)size, ret_size );
+ 	FIXME( "(0x%08x,%p,0x%08x,%p) stub\n", class, info, size, ret_size );
  
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index 11111111111..11111111111 100644
+index 8cb4b0ed243..9933d3f095b 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -168,6 +168,7 @@ extern BOOL process_exiting;
+@@ -231,6 +231,7 @@ extern HANDLE keyed_event;
  extern int inproc_device_fd;
  extern timeout_t server_start_time;
  extern sigset_t server_block_set;
 +extern void *hypervisor_shared_data;
  extern pthread_mutex_t fd_cache_mutex;
  extern struct _KUSER_SHARED_DATA *user_shared_data;
- 
-@@ -248,6 +249,7 @@ extern NTSTATUS virtual_set_tls_information( PROCESS_TLS_INFORMATION *t );
+ extern ULONG process_cookie;
+@@ -327,6 +328,7 @@ extern NTSTATUS virtual_set_tls_information( PROCESS_TLS_INFORMATION *t );
  extern NTSTATUS virtual_alloc_thread_stack( INITIAL_TEB *stack, ULONG_PTR limit_low, ULONG_PTR limit_high,
                                              SIZE_T reserve_size, SIZE_T commit_size, BOOL guard_page );
  extern void virtual_map_user_shared_data(void);
 +extern void virtual_map_hypervisor_shared_data(void);
  extern void virtual_init_user_shared_data(void);
- extern NTSTATUS virtual_handle_fault( EXCEPTION_RECORD *rec, void *stack );
+ extern NTSTATUS virtual_handle_fault( struct thread_data *data, EXCEPTION_RECORD *rec, void *stack );
  extern unsigned int virtual_locked_server_call( void *req_ptr );
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index 11111111111..11111111111 100644
+index 4aa007a2b49..4cb8fc8c682 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -185,6 +185,7 @@ static void *working_set_limit   = (void *)0x7fff0000;
+@@ -191,6 +191,7 @@ static ULONG_PTR top_down_wow_offset;  /* offset for top-down randomization in w
  static struct file_view *arm64ec_view;
  
  ULONG_PTR user_space_wow_limit = 0;
@@ -145,22 +145,22 @@ index 11111111111..11111111111 100644
  struct _KUSER_SHARED_DATA *user_shared_data = (void *)0x7ffe0000;
  
  /* TEB allocation blocks */
-@@ -3695,6 +3696,14 @@ TEB *virtual_alloc_first_teb(void)
+@@ -4014,6 +4015,14 @@ struct thread_data *virtual_alloc_first_thread_data(void)
          exit(1);
      }
  
-+    status = NtAllocateVirtualMemory( NtCurrentProcess(), (void **)&hypervisor_shared_data, 0, &data_size,
-+                                      MEM_RESERVE | MEM_COMMIT, PAGE_READONLY );
++    /* reserve space for shared hypervisor data */
++    status = map_view( &view, hypervisor_shared_data, page_size, 0, VPROT_READ | VPROT_COMMITTED, 0, 0, 0 );
 +    if (status)
 +    {
 +        ERR( "wine: failed to map the shared hypervisor data: %08x\n", status );
 +        exit(1);
 +    }
 +
-     NtAllocateVirtualMemory( NtCurrentProcess(), &teb_block, is_win64 ? limit_2g - 1 : 0, &total,
-                              MEM_RESERVE | MEM_TOP_DOWN, PAGE_READWRITE );
-     teb_block_pos = 30;
-@@ -3960,6 +3969,35 @@ static BOOL is_inside_thread_stack( void *ptr, struct thread_stack_info *stack )
+     ptr = map_anon_area( size, PROT_READ | PROT_WRITE, granularity_mask );
+     assert( ptr != MAP_FAILED );
+     status = create_view( &view, ptr, size, VPROT_READ | VPROT_WRITE | VPROT_COMMITTED );
+@@ -4622,6 +4631,35 @@ static BOOL is_inside_thread_stack( struct thread_data *data, void *ptr, struct
  }
  
  
@@ -197,10 +197,10 @@ index 11111111111..11111111111 100644
   *           grow_thread_stack
   */
 diff --git a/programs/wineboot/wineboot.c b/programs/wineboot/wineboot.c
-index 11111111111..11111111111 100644
+index edc01660e89..00068eac409 100644
 --- a/programs/wineboot/wineboot.c
 +++ b/programs/wineboot/wineboot.c
-@@ -420,6 +420,81 @@ static void initialize_qpc_features( struct _KUSER_SHARED_DATA *data, UINT64 *ts
+@@ -397,6 +397,81 @@ static UINT64 read_tsc_frequency(void)
  
  #endif
  
@@ -282,19 +282,19 @@ index 11111111111..11111111111 100644
  static void create_user_shared_data( UINT64 *tsc_frequency )
  {
      struct _KUSER_SHARED_DATA *data;
-@@ -2081,6 +2156,7 @@ int __cdecl main( int argc, char *argv[] )
+@@ -2006,6 +2081,7 @@ int __cdecl main( int argc, char *argv[] )
      ResetEvent( event );  /* in case this is a restart */
  
      create_user_shared_data( &tsc_frequency );
 +    create_hypervisor_shared_data( tsc_frequency );
      create_hardware_registry_keys( tsc_frequency );
      create_dynamic_registry_keys();
-     create_environment_registry_keys();
+     create_computer_name_keys();
 diff --git a/server/directory.c b/server/directory.c
-index 11111111111..11111111111 100644
+index 1f0b1201ca5..31ecf89a04d 100644
 --- a/server/directory.c
 +++ b/server/directory.c
-@@ -443,9 +443,11 @@ void init_directories( struct fd *intl_fd )
+@@ -426,9 +426,11 @@ void init_directories( struct fd *intl_fd )
      static const WCHAR intlW[] = {'N','l','s','S','e','c','t','i','o','n','L','A','N','G','_','I','N','T','L'};
      static const WCHAR user_dataW[] = {'_','_','w','i','n','e','_','u','s','e','r','_','s','h','a','r','e','d','_','d','a','t','a'};
      static const WCHAR sessionW[] = {'_','_','w','i','n','e','_','s','e','s','s','i','o','n'};
@@ -305,20 +305,20 @@ index 11111111111..11111111111 100644
 +    static const struct unicode_str hypervisor_data_str = {hypervisor_dataW, sizeof(hypervisor_dataW)};
  
      struct directory *dir_driver, *dir_device, *dir_global, *dir_kernel, *dir_nls;
-     struct object *named_pipe_device, *mailslot_device, *null_device;
-@@ -493,6 +495,7 @@ void init_directories( struct fd *intl_fd )
+     struct object *named_pipe_device, *mailslot_device, *null_device, *atom_table;
+@@ -482,6 +484,7 @@ void init_directories( struct fd *intl_fd )
      /* mappings */
-     release_object( create_fd_mapping( &dir_nls->obj, &intl_str, intl_fd, OBJ_PERMANENT, NULL ));
-     release_object( create_user_data_mapping( &dir_kernel->obj, &user_data_str, OBJ_PERMANENT, NULL ));
-+    release_object( create_hypervisor_data_mapping( &dir_kernel->obj, &hypervisor_data_str, OBJ_PERMANENT, NULL ));
+     release_object( create_fd_mapping( &dir_nls->obj, intl_str, intl_fd, OBJ_PERMANENT, NULL ));
+     release_object( create_user_data_mapping( &dir_kernel->obj, user_data_str, OBJ_PERMANENT, NULL ));
++    release_object( create_hypervisor_data_mapping( &dir_kernel->obj, hypervisor_data_str, OBJ_PERMANENT, NULL ));
      release_object( intl_fd );
  
-     release_object( named_pipe_device );
+     session_mapping = create_session_mapping( &dir_kernel->obj, session_str, OBJ_PERMANENT, NULL );
 diff --git a/server/fd.c b/server/fd.c
-index 11111111111..11111111111 100644
+index c07eb973cdb..5a9999f68a8 100644
 --- a/server/fd.c
 +++ b/server/fd.c
-@@ -359,9 +359,18 @@ static struct list rel_timeout_list = LIST_INIT(rel_timeout_list); /* sorted rel
+@@ -288,9 +288,18 @@ static struct list rel_timeout_list = LIST_INIT(rel_timeout_list); /* sorted rel
  timeout_t current_time;
  timeout_t monotonic_time;
  
@@ -337,7 +337,7 @@ index 11111111111..11111111111 100644
  static void atomic_store_ulong(volatile ULONG *ptr, ULONG value)
  {
      /* on x86 there should be total store order guarantees, so volatile is
-@@ -410,7 +419,13 @@ static void set_user_shared_data_time(void)
+@@ -340,7 +349,13 @@ static void set_user_shared_data_time(void)
      }
  #endif
  
@@ -352,7 +352,7 @@ index 11111111111..11111111111 100644
  
      if (monotonic_time - last_timezone_update > TICKS_PER_SEC)
      {
-@@ -440,7 +455,10 @@ static void set_user_shared_data_time(void)
+@@ -382,7 +397,10 @@ static void set_user_shared_data_time(void)
      atomic_store_ulong(&user_shared_data->TickCount.LowPart, tick_count);
      atomic_store_long(&user_shared_data->TickCount.High1Time, tick_count >> 32);
      atomic_store_ulong(&user_shared_data->TickCountLowDeprecated, tick_count);
@@ -362,14 +362,13 @@ index 11111111111..11111111111 100644
 +    else
 +        user_shared_data->QpcBias = qpc_bias;
  }
-
  
  void set_current_time(void)
 diff --git a/server/file.h b/server/file.h
-index 11111111111..11111111111 100644
+index 7a3bf41e4a3..f6f6c63cfe4 100644
 --- a/server/file.h
 +++ b/server/file.h
-@@ -138,6 +138,14 @@ static inline struct fd *get_obj_fd( struct object *obj ) { return obj->ops->get
+@@ -133,6 +133,14 @@ extern void remove_process_locks( struct process *process );
  struct timeout_user;
  extern timeout_t current_time;
  extern timeout_t monotonic_time;
@@ -384,31 +383,34 @@ index 11111111111..11111111111 100644
  extern struct _KUSER_SHARED_DATA *user_shared_data;
  
  #define TICKS_PER_SEC 10000000
-@@ -194,6 +202,8 @@ extern struct mapping *create_fd_mapping( struct object *root, const struct unic
+@@ -188,6 +196,8 @@ extern struct mapping *create_fd_mapping( struct object *root, struct unicode_st
                                            unsigned int attr, const struct security_descriptor *sd );
- extern struct object *create_user_data_mapping( struct object *root, const struct unicode_str *name,
+ extern struct object *create_user_data_mapping( struct object *root, struct unicode_str name,
                                                  unsigned int attr, const struct security_descriptor *sd );
-+extern struct object *create_hypervisor_data_mapping( struct object *root, const struct unicode_str *name,
++extern struct object *create_hypervisor_data_mapping( struct object *root, struct unicode_str name,
 +                                                      unsigned int attr, const struct security_descriptor *sd );
- extern struct mapping *create_session_mapping( struct object *root, const struct unicode_str *name,
+ extern struct mapping *create_session_mapping( struct object *root, struct unicode_str name,
                                                 unsigned int attr, const struct security_descriptor *sd );
  extern void set_session_mapping( struct mapping *mapping );
 diff --git a/server/mapping.c b/server/mapping.c
-index 11111111111..11111111111 100644
+index 124b2f2026f..a1b09d14f4b 100644
 --- a/server/mapping.c
 +++ b/server/mapping.c
-@@ -1242,6 +1242,20 @@ struct object *create_user_data_mapping( struct object *root, const struct unico
+@@ -1583,6 +1583,23 @@ struct object *create_user_data_mapping( struct object *root, struct unicode_str
      return &mapping->obj;
  }
  
-+struct object *create_hypervisor_data_mapping( struct object *root, const struct unicode_str *name,
++struct object *create_hypervisor_data_mapping( struct object *root, struct unicode_str name,
 +                                               unsigned int attr, const struct security_descriptor *sd )
 +{
 +    void *ptr;
 +    struct mapping *mapping;
++    struct mapping_init_data data = { .size = sizeof(struct hypervisor_shared_data), .flags = SEC_COMMIT,
++                                      .file_access = FILE_READ_DATA | FILE_WRITE_DATA };
++    struct object_params params = { .ops = &mapping_ops, .root = root, .name = name,
++                                    .attr = attr, .sd = sd, .init_data = &data };
 +
-+    if (!(mapping = create_mapping( root, name, attr, sizeof(struct hypervisor_shared_data),
-+                                    SEC_COMMIT, 0, FILE_READ_DATA | FILE_WRITE_DATA, sd ))) return NULL;
++    if (!(mapping = create_named_object( &params ))) return NULL;
 +    ptr = mmap( NULL, mapping->size, PROT_WRITE, MAP_SHARED, get_unix_fd( mapping->fd ), 0 );
 +    if (ptr != MAP_FAILED)
 +        hypervisor_shared_data = ptr;

@@ -1,0 +1,167 @@
+From 3db3b9e881c4066b67863e374e7a0e042ce80f5c Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Thu, 27 Aug 2026 17:07:19 +0200
+Subject: [PATCH] ntdll: Handle entire syscall and unix call dispatcher entry
+ in handle_syscall_entry.
+
+Wine-Bug: https://bugs.winehq.org/show_bug.cgi?id=59333
+---
+ dlls/ntdll/unix/signal_x86_64.c | 63 ++++++++++++++++++++-------------
+ 1 file changed, 39 insertions(+), 24 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 536dd2f4275..5adb5e20066 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1860,12 +1860,15 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+ {
+     struct syscall_frame *frame = get_syscall_frame( data );
+     XSAVE_FORMAT *xsave;
++    BOOL store_regs;
+ 
+     extern const ULONG_PTR __wine_syscall_dispatcher_prolog_end_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_fpu_store_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_kernel_stack_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_instrumentation_prolog_end_ptr;
+ 
+     extern const ULONG_PTR __wine_unix_call_dispatcher_prolog_end_ptr;
++    extern const ULONG_PTR __wine_unix_call_dispatcher_fpu_store_ptr;
+     extern const ULONG_PTR __wine_unix_call_dispatcher_kernel_stack_ptr;
+ 
+     if (RIP_sig( sigcontext ) >= (ULONG64)__wine_syscall_dispatcher_instrumentation &&
+@@ -1873,51 +1876,57 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+         RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher;
+ 
+     if (RIP_sig( sigcontext ) >= (ULONG64)__wine_syscall_dispatcher &&
+-        RIP_sig( sigcontext ) <= __wine_syscall_dispatcher_prolog_end_ptr)
++        RIP_sig( sigcontext ) < __wine_syscall_dispatcher_kernel_stack_ptr)
+     {
+         if (RIP_sig( sigcontext ) < __wine_syscall_dispatcher_prolog_end_ptr)
+         {
+             frame->rip = *(ULONG64 *)RSP_sig( sigcontext ) - 0xb;
+             frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
+         }
++        store_regs = RIP_sig( sigcontext ) < __wine_syscall_dispatcher_fpu_store_ptr;
+         RCX_sig( sigcontext ) = (ULONG64)frame;
+         RIP_sig( sigcontext ) = __wine_syscall_dispatcher_kernel_stack_ptr;
+         frame->restore_flags = 0;
+         if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+     }
+     else if (RIP_sig( sigcontext ) >= (ULONG64)__wine_unix_call_dispatcher &&
+-             RIP_sig( sigcontext ) <= __wine_unix_call_dispatcher_prolog_end_ptr)
++             RIP_sig( sigcontext ) < __wine_unix_call_dispatcher_kernel_stack_ptr)
+     {
+         if (RIP_sig( sigcontext ) < __wine_unix_call_dispatcher_prolog_end_ptr)
+         {
+             frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+             frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
+         }
++        store_regs = RIP_sig( sigcontext ) < __wine_unix_call_dispatcher_fpu_store_ptr;
+         RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_kernel_stack_ptr;
++        frame->eflags = EFL_sig( sigcontext );
+         frame->restore_flags = 0;
+     }
+     else return FALSE;
+ 
+-    frame->eflags = EFL_sig( sigcontext );
+-    if (EFL_sig( sigcontext ) & 0x100)
+-    {
+-        TRACE_(seh)( "ignoring trap in syscall rip=%p eflags=%08x\n",
+-                     (void *)RIP_sig(sigcontext), (ULONG)EFL_sig(sigcontext) );
+-        EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
+-        frame->restore_flags |= CONTEXT_CONTROL;
+-    }
+-    frame->rbx = RBX_sig( sigcontext );
+-    frame->rdx = RDX_sig( sigcontext );
+-    frame->rsi = RSI_sig( sigcontext );
+-    frame->rdi = RDI_sig( sigcontext );
+-    frame->r12 = R12_sig( sigcontext );
+-    frame->r13 = R13_sig( sigcontext );
+-    frame->r14 = R14_sig( sigcontext );
+-    frame->r15 = R15_sig( sigcontext );
+-    frame->cs  = CS_sig( sigcontext );
+-    frame->ss  = SS_sig( sigcontext );
+-    frame->rbp = RBP_sig( sigcontext );
+-    frame->syscall_id = RAX_sig( sigcontext );
++    if (store_regs)
++    {
++        frame->eflags = EFL_sig( sigcontext );
++        if (EFL_sig( sigcontext ) & 0x100)
++        {
++            TRACE_(seh)( "ignoring trap in syscall rip=%p eflags=%08x\n",
++                         (void *)RIP_sig( sigcontext ), (ULONG)EFL_sig( sigcontext ));
++            EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
++            frame->restore_flags |= CONTEXT_CONTROL;
++        }
++        frame->rbx = RBX_sig( sigcontext );
++        frame->rdx = RDX_sig( sigcontext );
++        frame->rsi = RSI_sig( sigcontext );
++        frame->rdi = RDI_sig( sigcontext );
++        frame->r12 = R12_sig( sigcontext );
++        frame->r13 = R13_sig( sigcontext );
++        frame->r14 = R14_sig( sigcontext );
++        frame->r15 = R15_sig( sigcontext );
++        frame->cs  = CS_sig( sigcontext );
++        frame->ss  = SS_sig( sigcontext );
++        frame->rbp = RBP_sig( sigcontext );
++        frame->syscall_id = RAX_sig( sigcontext );
++    }
+ 
+     memset( &frame->xstate, 0, sizeof(frame->xstate) );
+     if (user_shared_data->XState.CompactionEnabled)
+@@ -3083,8 +3092,8 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "movw %ss,0x90(%rcx)\n\t"
+                    "movq %rbp,0x98(%rcx)\n\t"
+                    __ASM_CFI_REG_IS_AT2(rbp, rcx, 0x98, 0x01)
+-                   "movq %gs:0x30,%r13\n\t"        /* teb */
+                    "movl %eax,0xb0(%rcx)\n\t"      /* frame->syscall_id */
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_fpu_store") ":\n\t"
+                    "cmpb $0,0x7ffe0285\n\t"        /* user_shared_data->ProcessorFeatures[PF_XSAVE_ENABLED] */
+                    "jz 2f\n\t"
+                    "movl 0x7ffe03d8,%eax\n\t"      /* user_shared_data->XState.EnabledFeatures */
+@@ -3133,6 +3142,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI_REG_IS_AT1(r15, rbp, 0x50)
+                    __ASM_CFI_REG_IS_AT1(rbp, rbp, 0x00)
+                    "leaq 0x30(%rsp),%r15\n\t"      /* 5th argument */
++                   "movq %gs:0x30,%r13\n\t"        /* teb */
+                    /* switch to kernel stack */
+                    "movq %rcx,%rsp\n\t"
+                    /* we're now on the kernel stack, stitch unwind info with previous frame */
+@@ -3441,7 +3451,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI_REG_IS_AT2(r15, rax, 0xe8, 0x00)
+                    "movq %rbp,0x98(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT2(rbp, rax, 0x98, 0x01)
+-                   "movq %gs:0x30,%r13\n\t"
++                   __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_fpu_store") ":\n\t"
+                    "stmxcsr 0xd8(%rax)\n\t"        /* frame->xsave.MxCsr */
+                    "movdqa %xmm6,0x1c0(%rax)\n\t"
+                    "movdqa %xmm7,0x1d0(%rax)\n\t"
+@@ -3453,6 +3463,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "movdqa %xmm13,0x230(%rax)\n\t"
+                    "movdqa %xmm14,0x240(%rax)\n\t"
+                    "movdqa %xmm15,0x250(%rax)\n\t"
++                   "movq %gs:0x30,%r13\n\t"
+                    /* switch to kernel stack */
+                    "movq %rax,%rsp\n\t"
+                    /* we're now on the kernel stack, stitch unwind info with previous frame */
+@@ -3562,6 +3573,8 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_gs_load_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_fpu_store_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_fpu_store") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_kernel_stack_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_instrumentation_prolog_end_ptr"),
+@@ -3571,6 +3584,8 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_gs_load_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_fpu_store_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_fpu_store") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_kernel_stack_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_kernel_stack") )
+ 
+-- 
+GitLab
+

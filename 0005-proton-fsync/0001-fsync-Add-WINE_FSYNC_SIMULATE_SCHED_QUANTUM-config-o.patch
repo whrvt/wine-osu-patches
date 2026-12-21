@@ -1,0 +1,63 @@
+From bb915ca8a933c8ca5f87968ee37603875c0d0400 Mon Sep 17 00:00:00 2001
+From: Paul Gofman <pgofman@codeweavers.com>
+Date: Tue, 15 Feb 2022 17:20:40 +0300
+Subject: [PATCH] fsync: Add WINE_FSYNC_SIMULATE_SCHED_QUANTUM config option.
+
+And auto enable it for Uplay laucher.
+
+CW-Bug-Id: #20155
+---
+ dlls/ntdll/unix/env.c          | 10 ++++++++++
+ dlls/ntdll/unix/unix_private.h |  1 +
+ 2 files changed, 11 insertions(+)
+
+diff --git a/dlls/ntdll/unix/env.c b/dlls/ntdll/unix/env.c
+index 78de98f150f..35a34569bee 100644
+--- a/dlls/ntdll/unix/env.c
++++ b/dlls/ntdll/unix/env.c
+@@ -77,6 +77,7 @@ static const WCHAR bootstrapW[] = {'W','I','N','E','B','O','O','T','S','T','R','
+ int main_argc = 0;
+ char **main_argv = NULL;
+ WCHAR **main_wargv = NULL;
++BOOL fsync_simulate_sched_quantum = FALSE;
+ 
+ static LCID user_lcid, system_lcid;
+ static LANGID user_ui_language;
+@@ -827,6 +828,7 @@ static void init_locale(void)
+ void init_environment(void)
+ {
+     USHORT *case_table;
++    const char *env_str;
+ 
+     init_unix_codepage();
+     init_locale();
+@@ -836,6 +838,14 @@ void init_environment(void)
+         uctable = case_table + 2;
+         lctable = case_table + case_table[1] + 2;
+     }
++
++    env_str = getenv( "WINE_FSYNC_SIMULATE_SCHED_QUANTUM" );
++    if (env_str)
++        fsync_simulate_sched_quantum = !!atoi( env_str );
++    else if (main_argc > 1)
++        fsync_simulate_sched_quantum = !!strstr( main_argv[1], "Ubisoft Game Launcher\\upc.exe" );
++    if (fsync_simulate_sched_quantum)
++        ERR( "HACK: Simulating sched quantum in fsync.\n" );
+ }
+ 
+ 
+diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
+index 829db1e3e22..201ab08a10e 100644
+--- a/dlls/ntdll/unix/unix_private.h
++++ b/dlls/ntdll/unix/unix_private.h
+@@ -223,6 +223,7 @@ extern ULONG64 mitigation_options[2];
+ extern int main_argc;
+ extern char **main_argv;
+ extern WCHAR **main_wargv;
++extern BOOL fsync_simulate_sched_quantum;
+ extern const WCHAR system_dir[];
+ extern unsigned int supported_machines_count;
+ extern USHORT supported_machines[8];
+-- 
+2.56.0
+

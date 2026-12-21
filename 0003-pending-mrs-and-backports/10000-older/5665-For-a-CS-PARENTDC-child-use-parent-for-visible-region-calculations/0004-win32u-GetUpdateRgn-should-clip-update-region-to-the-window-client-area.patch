@@ -1,0 +1,37 @@
+From a9316b63d52af2e839a946900f847c1718b27ec8 Mon Sep 17 00:00:00 2001
+From: Dmitry Timoshkov <dmitry@baikal.ru>
+Date: Thu, 23 May 2024 14:29:11 +0300
+Subject: [PATCH] win32u: GetUpdateRgn() should clip update region to the
+ window client area.
+
+This is a preparational patch, fixes in the final patch depend on it.
+
+Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
+---
+ dlls/win32u/dce.c | 10 +++++++++-
+ 1 file changed, 9 insertions(+), 1 deletion(-)
+
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 62c0142632f..b5d911fabab 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -1916,7 +1916,15 @@ INT WINAPI NtUserGetUpdateRgn( HWND hwnd, HRGN hrgn, BOOL erase )
+ 
+     if ((update_rgn = send_ncpaint( hwnd, NULL, &flags )))
+     {
+-        retval = NtGdiCombineRgn( hrgn, update_rgn, 0, RGN_COPY );
++        struct window_rects rects;
++        HRGN client_rgn;
++
++        get_window_rects( hwnd, COORDS_SCREEN, &rects, get_thread_dpi() );
++
++        client_rgn = NtGdiCreateRectRgn( rects.client.left, rects.client.top, rects.client.right, rects.client.bottom );
++        retval = NtGdiCombineRgn( hrgn, update_rgn, client_rgn, RGN_AND );
++        NtGdiDeleteObjectApp( client_rgn );
++
+         if (send_erase( hwnd, flags, update_rgn, NULL, NULL ))
+         {
+             flags = UPDATE_DELAYED_ERASE;
+-- 
+GitLab
+

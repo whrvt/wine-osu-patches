@@ -1,0 +1,72 @@
+From d9f0add353ee70128192101cf523303abf74417d Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Thu, 10 Dec 2026 13:12:14 +0100
+Subject: [PATCH] ntdll: Use handle_syscall_entry in handle_syscall_opcode.
+
+---
+ dlls/ntdll/unix/signal_x86_64.c | 25 ++++++++++---------------
+ 1 file changed, 10 insertions(+), 15 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index daa79dfb498..d0810183822 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1866,8 +1866,14 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+     if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher_instrumentation)
+         RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher;
+ 
+-    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher)
++    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher ||
++        RIP_sig( sigcontext ) == __wine_syscall_dispatcher_prolog_end_ptr)
+     {
++        if (RIP_sig( sigcontext ) < __wine_syscall_dispatcher_prolog_end_ptr)
++        {
++            frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
++            RSP_sig( sigcontext ) += sizeof(ULONG64);
++        }
+         RCX_sig( sigcontext ) = (ULONG64)frame;
+         RIP_sig( sigcontext ) = __wine_syscall_dispatcher_prolog_end_ptr;
+         frame->restore_flags = 0;
+@@ -1875,7 +1881,9 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+     }
+     else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
+     {
++        frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+         RAX_sig( sigcontext ) = (ULONG64)frame;
++        RSP_sig( sigcontext ) += sizeof(ULONG64);
+         RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_prolog_end_ptr;
+         frame->restore_flags = 0;
+         fixup_frame_fpu_state( frame, sigcontext );
+@@ -1891,9 +1899,6 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+         frame->restore_flags |= CONTEXT_CONTROL;
+     }
+ 
+-    frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+-
+-    RSP_sig( sigcontext ) += sizeof(ULONG64);
+     return TRUE;
+ }
+ 
+@@ -1911,18 +1916,8 @@ static void handle_syscall_opcode( ucontext_t *sigcontext, struct thread_data *d
+     TRACE_(seh)( "rax %#lx, rip %#lx.\n", (long)RAX_sig(sigcontext), (long)RIP_sig(sigcontext) );
+ 
+     frame->rip = RIP_sig(sigcontext) + 0xb;
+-    frame->rcx = RIP_sig(sigcontext);
+-    frame->eflags = EFL_sig(sigcontext);
+-    frame->restore_flags = 0;
+-    if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+-    RCX_sig(sigcontext) = (ULONG_PTR)frame;
+-    R11_sig(sigcontext) = frame->eflags;
+-    if (EFL_sig(sigcontext) & 0x100)
+-    {
+-        EFL_sig(sigcontext) &= ~0x100;  /* clear single-step flag */
+-        frame->restore_flags |= CONTEXT_CONTROL;
+-    }
+     RIP_sig(sigcontext) = __wine_syscall_dispatcher_prolog_end_ptr;
++    handle_syscall_entry( data, sigcontext );
+     leave_handler( data, sigcontext );
+ }
+ 
+-- 
+GitLab
+

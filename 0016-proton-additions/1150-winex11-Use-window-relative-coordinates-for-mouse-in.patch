@@ -10,14 +10,14 @@ CW-Bug-Id: #24818
  1 file changed, 1 deletion(-)
 
 diff --git a/dlls/winex11.drv/mouse.c b/dlls/winex11.drv/mouse.c
-index 8ccce7d6ff3..47ac3d6e079 100644
+index 2a01b8c75cf..d471a237138 100644
 --- a/dlls/winex11.drv/mouse.c
 +++ b/dlls/winex11.drv/mouse.c
-@@ -598,7 +598,6 @@ static void map_event_coords( HWND hwnd, Window window, Window event_root, int x
-            x_root, y_root, input );
+@@ -588,7 +588,6 @@ static POINT map_event_coords( HWND hwnd, Window window, Window event_root, POIN
+            wine_dbgstr_point( &root ), wine_dbgstr_point( &src ) );
  
-     if (window == root_window) pt = root_to_virtual_screen( pt.x, pt.y );
--    else if (event_root == root_window) pt = root_to_virtual_screen( x_root, y_root );
+     if (window == root_window) dst = root_to_virtual_screen( src.x, src.y );
+-    else if (event_root == root_window) dst = root_to_virtual_screen( root.x, root.y );
      else if (!hwnd)
      {
          thread_data = x11drv_thread_data();

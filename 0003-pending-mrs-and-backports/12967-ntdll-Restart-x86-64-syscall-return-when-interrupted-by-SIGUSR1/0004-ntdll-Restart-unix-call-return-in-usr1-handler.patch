@@ -1,0 +1,68 @@
+From d31a66fbdf4a17edeff381a1f17a1690cddb2957 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sun, 13 Dec 2026 22:16:58 +0100
+Subject: [PATCH] ntdll: Restart unix call return in usr1_handler.
+
+(rebase note: on top of !11808; the unix call gs_load pointer is gone.)
+---
+ dlls/ntdll/unix/signal_x86_64.c | 17 +++++++++++++++++
+ 1 file changed, 17 insertions(+)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 4e8959f6bd6..da4b1721384 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2600,6 +2600,8 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+     extern const ULONG_PTR __wine_syscall_dispatcher_return_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_return_instrumentation_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_return_end_ptr;
++    extern const ULONG_PTR __wine_unix_call_dispatcher_return_ptr;
++    extern const ULONG_PTR __wine_unix_call_dispatcher_return_end_ptr;
+ 
+     handle_syscall_entry( data, sigcontext );
+ 
+@@ -2614,6 +2616,15 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+         R13_sig(sigcontext) = (ULONG64)data->teb;
+         if (!(frame->restore_flags & (CONTEXT_INTEGER & ~CONTEXT_AMD64))) RAX_sig(sigcontext) = R8_sig(sigcontext);
+     }
++    else if (RIP_sig(sigcontext) > __wine_unix_call_dispatcher_return_ptr &&
++             RIP_sig(sigcontext) <= __wine_unix_call_dispatcher_return_end_ptr)
++    {
++        struct syscall_frame *frame = get_syscall_frame( data );
++        RIP_sig(sigcontext) = __wine_unix_call_dispatcher_return_ptr; /* restart a unix call return */
++        RSP_sig(sigcontext) = (ULONG64)frame;
++        R13_sig(sigcontext) = (ULONG64)data->teb;
++        RAX_sig(sigcontext) = R8_sig(sigcontext);
++    }
+ 
+     if (!data->teb)
+     {
+@@ -3536,6 +3547,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "ldmxcsr 0x33c(%r13)\n\t"       /* amd64_thread_data()->mxcsr */
+                    "movq %r8,%rdi\n\t"             /* args */
+                    "callq *(%r10,%rdx,8)\n\t"
++                   __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_return") ":\n\t"
+                    "movq %rax,%r8\n\t"
+                    "movq %rsp,%rcx\n\t"
+                    "ldmxcsr 0xd8(%rcx)\n\t"        /* frame->xsave.MxCsr */
+@@ -3580,6 +3592,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    "movq 0x28(%rcx),%rdi\n\t"
+                    "movq 0x20(%rcx),%rsi\n\t"
+                    "pushq 0x70(%rcx)\n\t"          /* frame->rip */
++                   __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_return_end") ":\n\t"
+                    "ret" )
+ 
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_prolog_end_ptr"),
+@@ -3603,5 +3616,9 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_fpu_store_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_fpu_store") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_kernel_stack_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_kernel_stack") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_return_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_return") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_return_end_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_return_end") )
+ 
+ #endif  /* __x86_64__ */
+-- 
+GitLab
+

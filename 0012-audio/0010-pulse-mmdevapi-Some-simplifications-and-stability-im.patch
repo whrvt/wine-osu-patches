@@ -5,12 +5,12 @@ Subject: [PATCH] pulse,mmdevapi: Some simplifications and stability
  improvements to the low latency patches.
 
 ---
- dlls/mmdevapi/client.c     | 52 +++++++++-------------------------------------
- dlls/winepulse.drv/pulse.c | 46 ++++++++++++++++++++++++----------------
+ dlls/mmdevapi/client.c     | 52 ++++++++------------------------------
+ dlls/winepulse.drv/pulse.c | 46 ++++++++++++++++++++-------------
  2 files changed, 38 insertions(+), 60 deletions(-)
 
 diff --git a/dlls/mmdevapi/client.c b/dlls/mmdevapi/client.c
-index 719cecbcf0d..06d08887bc2 100644
+index 9251ead093d..5147072399f 100644
 --- a/dlls/mmdevapi/client.c
 +++ b/dlls/mmdevapi/client.c
 @@ -89,9 +89,6 @@ static inline struct audio_client *impl_from_IAudioStreamVolume(IAudioStreamVolu
@@ -82,8 +82,8 @@ index 719cecbcf0d..06d08887bc2 100644
      if (FAILED(hr = get_periods(This, &def_period, &min_period)))
          return hr;
  
--    *default_period_frames = def_period * format->nSamplesPerSec / (REFERENCE_TIME)10000000;
--    *min_period_frames     = min_period * format->nSamplesPerSec / (REFERENCE_TIME)10000000;
+-    *default_period_frames = MulDiv(def_period, format->nSamplesPerSec, 10000000);
+-    *min_period_frames     = MulDiv(min_period, format->nSamplesPerSec, 10000000);
 -    *max_period_frames     = *default_period_frames;
 +    *default_period_frames = ((def_period * format->nSamplesPerSec) + (REFERENCE_TIME)9999999) / (REFERENCE_TIME)10000000;
 +    *min_period_frames     = ((min_period * format->nSamplesPerSec) + (REFERENCE_TIME)9999999) / (REFERENCE_TIME)10000000;
@@ -108,14 +108,14 @@ index 719cecbcf0d..06d08887bc2 100644
 -        period = periodval;
 -        TRACE("Audio period set to %d.\n", periodval);
 -    } else { // Default
--        period = period_frames * (REFERENCE_TIME)10000000 / format->nSamplesPerSec;
+-        period = MulDiv(period_frames, 10000000, format->nSamplesPerSec);
 -    }
-+    period = period_frames * (REFERENCE_TIME)10000000 / format->nSamplesPerSec;
++    period = MulDiv(period_frames, 10000000, format->nSamplesPerSec);
  
      return stream_init(This, FALSE, AUDCLNT_SHAREMODE_SHARED, flags, 0, period, format, session_guid);
  }
 diff --git a/dlls/winepulse.drv/pulse.c b/dlls/winepulse.drv/pulse.c
-index 9ad62f0339b..73baaf3bfc8 100644
+index 8b9d4e8b47a..44992c1719e 100644
 --- a/dlls/winepulse.drv/pulse.c
 +++ b/dlls/winepulse.drv/pulse.c
 @@ -767,6 +767,15 @@ static void convert_channel_map(const pa_channel_map *pa_map, WAVEFORMATEXTENSIB

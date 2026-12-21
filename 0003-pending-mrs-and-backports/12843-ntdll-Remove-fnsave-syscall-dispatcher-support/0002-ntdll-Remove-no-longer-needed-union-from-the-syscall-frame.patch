@@ -1,0 +1,103 @@
+From 2b91d89f750eabc7084f210a38840baeb3a4fb67 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Tue, 1 Dec 2026 03:02:56 +0100
+Subject: [PATCH] ntdll: Remove no longer needed union from the syscall frame.
+
+---
+ dlls/ntdll/unix/signal_i386.c | 31 ++++++++++++++-----------------
+ 1 file changed, 14 insertions(+), 17 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_i386.c b/dlls/ntdll/unix/signal_i386.c
+index 18786e0db0b..c339fb14594 100644
+--- a/dlls/ntdll/unix/signal_i386.c
++++ b/dlls/ntdll/unix/signal_i386.c
+@@ -468,10 +468,7 @@ struct syscall_frame
+     UINT                  ebp;            /* 034 */
+     void                 *syscall_cfa;    /* 038 */
+     struct syscall_frame *prev_frame;     /* 03c */
+-    union                                 /* 040 */
+-    {
+-        XSAVE_FORMAT       xsave;
+-    } u;
++    XSAVE_FORMAT          xsave;          /* 040 */
+     DECLSPEC_ALIGN(64) XSAVE_AREA_HEADER xstate; /* 240 */
+ };
+ 
+@@ -808,7 +805,7 @@ static void fixup_frame_fpu_state( struct syscall_frame *frame, const ucontext_t
+         frame->xstate.CompactionMask = 0x8000000000000000 | user_shared_data->XState.EnabledFeatures;
+     if (fpux)
+     {
+-        memcpy( &frame->u.xsave, fpux, sizeof(frame->u.xsave) );
++        memcpy( &frame->xsave, fpux, sizeof(frame->xsave) );
+         frame->xstate.Mask = XSTATE_MASK_LEGACY;
+     }
+     else
+@@ -818,11 +815,11 @@ static void fixup_frame_fpu_state( struct syscall_frame *frame, const ucontext_t
+             save_fpu( &fsave_buf );
+             fsave = &fsave_buf;
+         }
+-        fpu_to_fpux( &frame->u.xsave, fsave );
++        fpu_to_fpux( &frame->xsave, fsave );
+     }
+     /* Clear register stack. */
+-    frame->u.xsave.TagWord = 0;
+-    frame->u.xsave.StatusWord = 0;
++    frame->xsave.TagWord = 0;
++    frame->xsave.StatusWord = 0;
+ }
+ 
+ 
+@@ -980,14 +977,14 @@ NTSTATUS WINAPI NtSetContextThread( HANDLE handle, const CONTEXT *context )
+     }
+     if (flags & CONTEXT_EXTENDED_REGISTERS)
+     {
+-        memcpy( &frame->u.xsave, context->ExtendedRegisters, sizeof(frame->u.xsave) );
++        memcpy( &frame->xsave, context->ExtendedRegisters, sizeof(frame->xsave) );
+         /* reset the current interrupt status */
+-        frame->u.xsave.StatusWord &= frame->u.xsave.ControlWord | 0xff80;
++        frame->xsave.StatusWord &= frame->xsave.ControlWord | 0xff80;
+         frame->xstate.Mask |= XSTATE_MASK_LEGACY;
+     }
+     else if (flags & CONTEXT_FLOATING_POINT)
+     {
+-        fpu_to_fpux( &frame->u.xsave, &context->FloatSave );
++        fpu_to_fpux( &frame->xsave, &context->FloatSave );
+         frame->xstate.Mask |= XSTATE_MASK_LEGACY_FLOATING_POINT;
+     }
+     if (flags & CONTEXT_XSTATE)
+@@ -1068,7 +1065,7 @@ NTSTATUS WINAPI NtGetContextThread( HANDLE handle, CONTEXT *context )
+             if (!user_shared_data->XState.CompactionEnabled ||
+                 (frame->xstate.Mask & XSTATE_MASK_LEGACY_FLOATING_POINT))
+             {
+-                fpux_to_fpu( &context->FloatSave, &frame->u.xsave );
++                fpux_to_fpu( &context->FloatSave, &frame->xsave );
+             }
+             else
+             {
+@@ -1084,8 +1081,8 @@ NTSTATUS WINAPI NtGetContextThread( HANDLE handle, CONTEXT *context )
+             if (!user_shared_data->XState.CompactionEnabled ||
+                 (frame->xstate.Mask & XSTATE_MASK_LEGACY_FLOATING_POINT))
+             {
+-                memcpy( xs, &frame->u.xsave, FIELD_OFFSET( XSAVE_FORMAT, MxCsr ));
+-                memcpy( xs->FloatRegisters, frame->u.xsave.FloatRegisters,
++                memcpy( xs, &frame->xsave, FIELD_OFFSET( XSAVE_FORMAT, MxCsr ));
++                memcpy( xs->FloatRegisters, frame->xsave.FloatRegisters,
+                         sizeof( xs->FloatRegisters ));
+             }
+             else
+@@ -1098,9 +1095,9 @@ NTSTATUS WINAPI NtGetContextThread( HANDLE handle, CONTEXT *context )
+             if (!user_shared_data->XState.CompactionEnabled ||
+                 (frame->xstate.Mask & XSTATE_MASK_LEGACY_SSE))
+             {
+-                memcpy( xs->XmmRegisters, frame->u.xsave.XmmRegisters, sizeof( xs->XmmRegisters ));
+-                xs->MxCsr      = frame->u.xsave.MxCsr;
+-                xs->MxCsr_Mask = frame->u.xsave.MxCsr_Mask;
++                memcpy( xs->XmmRegisters, frame->xsave.XmmRegisters, sizeof( xs->XmmRegisters ));
++                xs->MxCsr      = frame->xsave.MxCsr;
++                xs->MxCsr_Mask = frame->xsave.MxCsr_Mask;
+             }
+             else
+             {
+-- 
+GitLab
+

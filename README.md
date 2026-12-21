@@ -1,10 +1,10 @@
 # Patchset context
 
-wine commit: [wine-87ba10bb](https://gitlab.winehq.org/wine/wine/-/tree/87ba10bb3aa8ea636dff5c2030b376da1627910a)
+wine commit: [wine-c8cb7286](https://gitlab.winehq.org/wine/wine/-/tree/c8cb72863a2413b76c292ed9f2bd79cfcd1ecb32)
 
-staging commit: [staging-497d4578](https://gitlab.winehq.org/wine/wine-staging/-/tree/497d45786dfadc5ab053e96fd9215a907309146b)
+staging commit: [staging-7f2b0278](https://gitlab.winehq.org/wine/wine-staging/-/tree/7f2b0278e9a7cba850e7756c5fc1b6bfbce3b575)
 
-Staging exclude flags: `-W winedevice-Default_Drivers -W dsound-EAX -W mountmgr-DosDevices`
+Staging exclude flags: `-W winedevice-Default_Drivers -W mountmgr-DosDevices`
 
 # Environment variables
 
@@ -33,6 +33,113 @@ Also, silence pcm.c underrun errors.
 
 `boolean`
 
+## PROTON_NO_NTSYNC
+
+Patch: [0003-fsync-Introduce-futex-based-inproc-sync-backend.patch](0005-proton-fsync/0003-fsync-Introduce-futex-based-inproc-sync-backend.patch)
+
+### Commit message
+
+```
+fsync: Introduce futex-based inproc sync backend.
+Developed by Elizabeth Figura <z.figura12@gmail.com>.
+Contains later modifications and workarounds by Paul Gofman.
+Also includes patches by:
+- André Almeida <andrealmeid@collabora.com> (switch to futex_waitv
+kernel interface, better timeout handling with futex_waitv);
+- Derek Lesho <dlesho@codeweavers.com> (type check in some event
+functions);
+- Mateusz Piórkowski <mati7337@protonmail.ch> (also consider EPERM
+when checking if futex_waitv is available;
+- Rémi Bernon <rbernon@codeweavers.com> (use aligned 64bit types for
+fsync atomics);
+- Zhiyi Zhang <zzhang@codeweavers.com> (type check in more event
+functions).
+Squashed into a single commit during rebase on top of Wine inproc
+sync / ntsync backend. The rebase mostly changed how fsync is plugged
+into the Wine cross-process sync objects infrastructure and now
+is more of an alternative second backend to 'inproc sync' framework
+rather than the full alternative sync primitives implementation.
+```
+
+### Type
+
+`numeric`
+
+## SPA_PLUGIN_DIR
+
+Patch: [0021-winepipewire.drv-Derive-the-SPA-plugin-directory-fro.patch](9999-wip-pw/0021-winepipewire.drv-Derive-the-SPA-plugin-directory-fro.patch)
+
+### Commit message
+
+```
+winepipewire.drv: Derive the SPA plugin directory from the loaded library.
+```
+
+## WAYLANDDRV_EGL_TEARING
+
+Patch: [0027-HACK-winewayland-opengl-Implement-tearing-with-0-swa.patch](0010-winewayland-additions/0027-HACK-winewayland-opengl-Implement-tearing-with-0-swa.patch)
+
+### Commit message
+
+```
+HACK: winewayland/opengl: Implement tearing with 0 swap interval.
+```
+
+## WAYLANDDRV_IGNORE_FULLSCREEN_OUTPUT
+
+Patch: [0029-HACK-winewayland-Add-WAYLANDDRV_IGNORE_FULLSCREEN_OU.patch](0010-winewayland-additions/0029-HACK-winewayland-Add-WAYLANDDRV_IGNORE_FULLSCREEN_OU.patch)
+
+### Commit message
+
+```
+HACK: winewayland: Add WAYLANDDRV_IGNORE_FULLSCREEN_OUTPUT to fullscreen without an output.
+```
+
+## WAYLANDDRV_OFFSCREEN
+
+Patch: [0019-HACK-winewayland-Introduce-option-to-force-using-an-.patch](0010-winewayland-additions/0019-HACK-winewayland-Introduce-option-to-force-using-an-.patch)
+
+### Commit message
+
+```
+HACK: winewayland: Introduce option to force using an offscreen window.
+```
+
+## WAYLANDDRV_PRIMARY_MONITOR
+
+Patch: [0005-HACK-winewayland-Implement-WAYLANDDRV_PRIMARY_MONITO.patch](0010-winewayland-additions/0005-HACK-winewayland-Implement-WAYLANDDRV_PRIMARY_MONITO.patch)
+
+### Commit message
+
+```
+HACK: winewayland: Implement WAYLANDDRV_PRIMARY_MONITOR env.
+```
+
+## WAYLANDDRV_RAWINPUT
+
+Patch: [0009-HACK-winewayland-Reintroduce-WAYLANDDRV_RAWINPUT.patch](0010-winewayland-additions/0009-HACK-winewayland-Reintroduce-WAYLANDDRV_RAWINPUT.patch)
+
+### Commit message
+
+```
+HACK: winewayland: Reintroduce WAYLANDDRV_RAWINPUT.
+At this point we might as well make our own compositor to avoid these bugs? why do people still need this???
+```
+
+### Description
+
+an invalid value would return 0, disabling rawinput
+
+## WAYLANDDRV_SSD
+
+Patch: [0033-winewayland-Implement-support-for-server-side-decora.patch](0010-winewayland-additions/0033-winewayland-Implement-support-for-server-side-decora.patch)
+
+### Commit message
+
+```
+winewayland: Implement support for server side decorations.
+```
+
 ## WINEDMO
 
 Patch: [winedmo-Add-envvar-option-to-enable-disable.patch](9000-misc-additions/winedmo-Add-envvar-option-to-enable-disable.patch)
@@ -41,6 +148,117 @@ Patch: [winedmo-Add-envvar-option-to-enable-disable.patch](9000-misc-additions/w
 
 ```
 winedmo: Add envvar option to enable/disable.
+```
+
+## WINEFSYNC
+
+Patch: [0003-fsync-Introduce-futex-based-inproc-sync-backend.patch](0005-proton-fsync/0003-fsync-Introduce-futex-based-inproc-sync-backend.patch)
+
+### Type
+
+`numeric`
+
+## WINENTSYNC
+
+Patch: [0005-fsync-Also-disable-NTsync-via-WINENTSYNC-0.patch](0005-proton-fsync/0005-fsync-Also-disable-NTsync-via-WINENTSYNC-0.patch)
+
+### Commit message
+
+```
+fsync: Also disable NTsync via WINENTSYNC=0.
+```
+
+### Type
+
+`numeric`
+
+## WINEPIPEWIRE_RT
+
+Patch: [0065-winepipewire.drv-Add-an-opt-in-realtime-render-dispa.patch](9999-wip-pw/0065-winepipewire.drv-Add-an-opt-in-realtime-render-dispa.patch)
+
+### Commit message
+
+```
+winepipewire.drv: Add an opt-in realtime render dispatch mode.
+WINEPIPEWIRE_RT=1 connects render streams with PW_STREAM_FLAG_RT_PROCESS, so
+the process callback runs on PipeWire's realtime data thread instead of the
+driver's thread loop, and libpipewire stops asking for async scheduling on the
+node.  Default off.
+Render only.  A capture stream's source is its own driver, so it has nothing
+to win for the same exposure.
+The environment is read once at process attach, but what is logged is the
+effective dispatch, measured after pw_stream_connect returns by comparing the
+stream's data loop against the thread loop.  The two can disagree in both
+directions, because node.loop.class from PIPEWIRE_PROPS or a client.conf
+stream.rules entry decides independently of the flag.  Logging the request
+would certify a realtime run that never touched the realtime path, which is
+worse than logging nothing.
+One line per distinct dataflow, request and outcome, at ERR so it appears
+without the reporter setting WINEDEBUG, carrying the loop name because
+"data-loop.0" against "winepipewire" is unambiguous in a user's log.  A
+disagreement is called out and then explained: the flag failing to take effect
+and processing being redirected without being asked read differently.
+```
+
+## WINE_ABS_TABLET
+
+Patch: [winex11-winewayland-Add-an-opt-in-absolute-tablet-in.patch](9000-misc-additions/winex11-winewayland-Add-an-opt-in-absolute-tablet-in.patch)
+
+### Commit message
+
+```
+winex11, winewayland: Add an opt-in absolute tablet input workaround.
+Avoid pointer grabs, warps, and Wayland constraints that block absolute tablet input.
+Enable with WINE_ABS_TABLET or WINE_ENABLE_ABS_TABLET_HACK.
+Based on an original patch by the goat William Horvath.
+```
+
+### Type
+
+`numeric`
+
+## WINE_ALSA_DEVICE
+
+Patch: [0014-HACK-winealsa.drv-Allow-overriding-the-default-ALSA-.patch](0012-audio/0014-HACK-winealsa.drv-Allow-overriding-the-default-ALSA-.patch)
+
+### Commit message
+
+```
+HACK: winealsa.drv: Allow overriding the default ALSA device with WINE_ALSA_DEVICE.
+Needed to make up for steamrt missing PipeWire's ALSA plugin, this way we can
+point it to a PCM bundled with wine-osu and defined through ALSA_CONFIG_PATH.
+```
+
+## WINE_AUDIO_DRIVER
+
+Patch: [0023-mmdevapi-Read-the-audio-driver-list-from-WINE_AUDIO_.patch](9999-wip-pw/0023-mmdevapi-Read-the-audio-driver-list-from-WINE_AUDIO_.patch)
+
+### Commit message
+
+```
+mmdevapi: Read the audio driver list from WINE_AUDIO_DRIVER when set.
+```
+
+## WINE_AUDIO_PERIOD_NUM
+
+Patch: [0015-winealsa.drv-Allow-forcing-the-audio-buffer-size-wit.patch](0012-audio/0015-winealsa.drv-Allow-forcing-the-audio-buffer-size-wit.patch)
+
+### Commit message
+
+```
+winealsa.drv: Allow forcing the audio buffer size with WINE_AUDIO_PERIOD_NUM.
+e.g. WINE_AUDIO_PERIOD_NUM=8
+```
+
+## WINE_AUDIO_QUANTUM
+
+Patch: [0013-mmdevapi-winealsa.drv-winepulse.drv-Allow-forcing-th.patch](0012-audio/0013-mmdevapi-winealsa.drv-winepulse.drv-Allow-forcing-th.patch)
+
+### Commit message
+
+```
+mmdevapi, winealsa.drv, winepulse.drv: Allow forcing the audio quantum with WINE_AUDIO_QUANTUM.
+e.g. WINE_AUDIO_QUANTUM=64
 ```
 
 ## WINE_CUSTOM_FPS
@@ -103,13 +321,7 @@ allow disabling rdtscp if Wine is built with old Linux kernels (e.g. WineBuilder
 
 ## WINE_ENABLE_ABS_TABLET_HACK
 
-Patch: [cursor-clip-hack.patch](9000-misc-additions/cursor-clip-hack.patch)
-
-### Commit message
-
-```
-cursor clip hack
-```
+Patch: [winex11-winewayland-Add-an-opt-in-absolute-tablet-in.patch](9000-misc-additions/winex11-winewayland-Add-an-opt-in-absolute-tablet-in.patch)
 
 ### Type
 
@@ -129,9 +341,32 @@ When running under KWin and WINE_ENABLE_KDE_HACKS is set, skip the config
 change delay and avoid repositioning exclusive fullscreen windows.
 ```
 
-### Description
+## WINE_FSYNC_SIMULATE_SCHED_QUANTUM
 
-Under KWin, skips the config-change delay and avoids repositioning exclusive fullscreen windows to work around KDE glitches with osu!'s window management. Only active under KWin and when set.
+Patch: [0001-fsync-Add-WINE_FSYNC_SIMULATE_SCHED_QUANTUM-config-o.patch](0005-proton-fsync/0001-fsync-Add-WINE_FSYNC_SIMULATE_SCHED_QUANTUM-config-o.patch)
+
+### Commit message
+
+```
+fsync: Add WINE_FSYNC_SIMULATE_SCHED_QUANTUM config option.
+And auto enable it for Uplay laucher.
+CW-Bug-Id: #20155
+```
+
+### Type
+
+`boolean`
+
+## WINE_FSYNC_YIELD_TO_WAITERS
+
+Patch: [0002-fsync-Add-WINE_FSYNC_YIELD_TO_WAITERS-option.patch](0005-proton-fsync/0002-fsync-Add-WINE_FSYNC_YIELD_TO_WAITERS-option.patch)
+
+### Commit message
+
+```
+fsync: Add WINE_FSYNC_YIELD_TO_WAITERS option.
+CW-Bug-Id: #22194
+```
 
 ### Type
 
@@ -217,6 +452,16 @@ v3: Allow force-enabling the hacks outside of osu! with the env var WINE_SHELL32
 
 Patch: [static-cpufreq-envvar.patch](9000-misc-additions/static-cpufreq-envvar.patch)
 
+## WINE_USE_EGL
+
+Patch: [winex11-Set-GLX-as-default-allow-using-EGL-with-WINE.patch](9000-misc-additions/winex11-Set-GLX-as-default-allow-using-EGL-with-WINE.patch)
+
+### Commit message
+
+```
+winex11: Set GLX as default, allow using EGL with WINE_USE_EGL.
+```
+
 ## WINE_WAYLAND_DISPLAY_INDEX
 
 Patch: [add-WINE_WAYLAND_DISPLAY_INDEX.patch](9000-misc-additions/add-WINE_WAYLAND_DISPLAY_INDEX.patch)
@@ -230,6 +475,16 @@ add WINE_WAYLAND_DISPLAY_INDEX
 ### Type
 
 `numeric`
+
+## XDG_CURRENT_DESKTOP
+
+Patch: [0032-winewayland-Introduce-WAYLAND_HasWindowManager.patch](0010-winewayland-additions/0032-winewayland-Introduce-WAYLAND_HasWindowManager.patch)
+
+### Commit message
+
+```
+winewayland: Introduce WAYLAND_HasWindowManager.
+```
 
 ## vblank_mode
 

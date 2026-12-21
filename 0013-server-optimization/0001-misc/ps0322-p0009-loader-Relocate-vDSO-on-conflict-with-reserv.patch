@@ -56,7 +56,7 @@ Notes:
  1 file changed, 577 insertions(+), 3 deletions(-)
 
 diff --git a/loader/preloader.c b/loader/preloader.c
-index 11111111111..11111111111 100644
+index 1b901b0a4ba..62806839204 100644
 --- a/loader/preloader.c
 +++ b/loader/preloader.c
 @@ -72,6 +72,7 @@
@@ -77,7 +77,7 @@ index 11111111111..11111111111 100644
  
  #include "wine/asm.h"
  #include "main.h"
-@@ -104,6 +108,11 @@
+@@ -106,6 +110,11 @@
  #ifndef MAP_NORESERVE
  #define MAP_NORESERVE 0
  #endif
@@ -89,7 +89,7 @@ index 11111111111..11111111111 100644
  
  static struct wine_preload_info preload_info[] =
  {
-@@ -167,6 +176,18 @@ struct wld_auxv
+@@ -168,6 +177,18 @@ struct wld_auxv
      } a_un;
  };
  
@@ -108,7 +108,7 @@ index 11111111111..11111111111 100644
  /* Aggregates information about initial program stack and variables
   * (e.g. argv and envp) that reside in it.
   */
-@@ -195,10 +216,55 @@ struct linebuffer
+@@ -196,10 +217,55 @@ struct linebuffer
      int truncated;
  };
  
@@ -164,7 +164,7 @@ index 11111111111..11111111111 100644
  };
  
  struct vma_area_list
-@@ -211,6 +277,57 @@ struct vma_area_list
+@@ -212,6 +278,57 @@ struct vma_area_list
  #define FOREACH_VMA(list, item) \
      for ((item) = (list)->base; (item) != (list)->list_end; (item)++)
  
@@ -222,7 +222,7 @@ index 11111111111..11111111111 100644
  /*
   * The __bb_init_func is an empty function only called when file is
   * compiled with gcc flags "-fprofile-arcs -ftest-coverage".  This
-@@ -241,6 +358,15 @@ struct
+@@ -243,6 +360,15 @@ struct
      unsigned int  garbage : 25;
  } thread_ldt = { -1, (unsigned long)thread_data, 0xfffff, 1, 0, 0, 1, 0, 1, 0 };
  
@@ -238,7 +238,7 @@ index 11111111111..11111111111 100644
  
  /*
   * The _start function is the entry and exit point of this program
-@@ -378,6 +504,16 @@ static inline int wld_munmap( void *addr, size_t len )
+@@ -382,6 +508,16 @@ static inline int wld_munmap( void *addr, size_t len )
      return SYSCALL_RET(ret);
  }
  
@@ -255,7 +255,7 @@ index 11111111111..11111111111 100644
  static inline int wld_prctl( int code, long arg )
  {
      long ret;
-@@ -386,6 +522,64 @@ static inline int wld_prctl( int code, long arg )
+@@ -390,6 +526,64 @@ static inline int wld_prctl( int code, long arg )
      return SYSCALL_RET(ret);
  }
  
@@ -319,8 +319,8 @@ index 11111111111..11111111111 100644
 +
  #elif defined(__x86_64__)
  
- void *thread_data[256];
-@@ -464,9 +658,15 @@ SYSCALL_FUNC( wld_mprotect, 10 /* SYS_mprotect */ );
+ void __attribute__((retain,used)) *thread_data[256];
+@@ -468,9 +662,15 @@ SYSCALL_FUNC( wld_mprotect, 10 /* SYS_mprotect */ );
  int wld_munmap( void *addr, size_t len );
  SYSCALL_FUNC( wld_munmap, 11 /* SYS_munmap */ );
  
@@ -336,7 +336,7 @@ index 11111111111..11111111111 100644
  uid_t wld_getuid(void);
  SYSCALL_NOERR( wld_getuid, 102 /* SYS_getuid */ );
  
-@@ -575,9 +775,26 @@ SYSCALL_FUNC( wld_mprotect, 226 /* SYS_mprotect */ );
+@@ -579,9 +779,26 @@ SYSCALL_FUNC( wld_mprotect, 226 /* SYS_mprotect */ );
  int wld_munmap( void *addr, size_t len );
  SYSCALL_FUNC( wld_munmap, 215 /* SYS_munmap */ );
  
@@ -363,7 +363,7 @@ index 11111111111..11111111111 100644
  uid_t wld_getuid(void);
  SYSCALL_NOERR( wld_getuid, 174 /* SYS_getuid */ );
  
-@@ -680,9 +897,26 @@ SYSCALL_FUNC( wld_mprotect, 125 /* SYS_mprotect */ );
+@@ -684,9 +901,26 @@ SYSCALL_FUNC( wld_mprotect, 125 /* SYS_mprotect */ );
  int wld_munmap( void *addr, size_t len );
  SYSCALL_FUNC( wld_munmap, 91 /* SYS_munmap */ );
  
@@ -390,7 +390,7 @@ index 11111111111..11111111111 100644
  uid_t wld_getuid(void);
  SYSCALL_NOERR( wld_getuid, 24 /* SYS_getuid */ );
  
-@@ -1689,6 +1923,7 @@ static char *linebuffer_getline( struct linebuffer *lbuf )
+@@ -1693,6 +1927,7 @@ static char *linebuffer_getline( struct linebuffer *lbuf )
  static int parse_maps_line( struct vma_area *entry, const char *line )
  {
      struct vma_area item = { 0 };
@@ -398,7 +398,7 @@ index 11111111111..11111111111 100644
      char *ptr = (char *)line;
      int overflow;
  
-@@ -1719,11 +1954,11 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
+@@ -1723,11 +1958,11 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
      if (*ptr != ' ') fatal_error( "parse error in /proc/self/maps\n" );
      ptr++;
  
@@ -412,7 +412,7 @@ index 11111111111..11111111111 100644
      if (*ptr != ' ') fatal_error( "parse error in /proc/self/maps\n" );
      ptr++;
  
-@@ -1731,6 +1966,17 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
+@@ -1735,6 +1970,17 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
      if (*ptr != ' ') fatal_error( "parse error in /proc/self/maps\n" );
      ptr++;
  
@@ -430,7 +430,7 @@ index 11111111111..11111111111 100644
      *entry = item;
      return 0;
  }
-@@ -1830,6 +2076,76 @@ static void insert_vma_entry( struct vma_area_list *list, const struct vma_area
+@@ -1834,6 +2080,76 @@ static void insert_vma_entry( struct vma_area_list *list, const struct vma_area
      return;
  }
  
@@ -507,7 +507,7 @@ index 11111111111..11111111111 100644
  /*
   * scan_vma
   *
-@@ -1915,6 +2231,262 @@ static void alloc_scan_vma( struct vma_area_list *listp )
+@@ -1919,6 +2235,262 @@ static void alloc_scan_vma( struct vma_area_list *listp )
      }
  }
  
@@ -770,7 +770,7 @@ index 11111111111..11111111111 100644
  /*
   * map_reserve_preload_ranges
   *
-@@ -2002,6 +2574,8 @@ void* wld_start( void **stack )
+@@ -2002,6 +2574,8 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      alloc_scan_vma( &vma_list );
      map_reserve_preload_ranges( &vma_list, &state.s );
  
@@ -779,7 +779,7 @@ index 11111111111..11111111111 100644
      /* add an executable page at the top of the address space to defeat
       * broken no-exec protections that play with the code selector limit */
      if (find_preload_reserved_area( (char *)0x80000000 - page_size, page_size ) >= 0)
-@@ -2031,7 +2605,7 @@ void* wld_start( void **stack )
+@@ -2031,7 +2605,7 @@ void* __attribute__((retain,used)) wld_start( void **stack )
  #undef SET_NEW_AV
  
      i = 0;
@@ -788,7 +788,6 @@ index 11111111111..11111111111 100644
      if (is_in_preload_range( state.s.auxv, AT_SYSINFO ) || is_in_preload_range( state.s.auxv, AT_SYSINFO_EHDR ))
      {
          delete_av[i++].a_type = AT_SYSINFO;
-
 -- 
 0.0.0
 

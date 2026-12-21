@@ -1,0 +1,107 @@
+From 8ab28797a7818d2460542e15e3dad0367e5d88cd Mon Sep 17 00:00:00 2001
+From: Dmitry Timoshkov <dmitry@baikal.ru>
+Date: Tue, 14 May 2024 15:04:16 +0300
+Subject: [PATCH] win32u: For a CS_PARENTDC child don't clip update region to
+ the window client rectangle.
+
+Child windows with CS_PARENTDC style should be able to paint outside of their
+client area, and use parent window bounding rectangle for clipping instead.
+
+Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
+---
+ dlls/user32/tests/dce.c |  9 ++++-----
+ dlls/user32/tests/win.c | 10 +++++-----
+ dlls/win32u/dce.c       | 15 ++++++++++++---
+ 3 files changed, 21 insertions(+), 13 deletions(-)
+
+diff --git a/dlls/user32/tests/dce.c b/dlls/user32/tests/dce.c
+index 09c6dd0da54..e9cc9817432 100644
+--- a/dlls/user32/tests/dce.c
++++ b/dlls/user32/tests/dce.c
+@@ -515,10 +515,10 @@ static void test_begin_paint(void)
+     EndPaint( hwnd_parentdc, &ps );
+     GetClientRect( hwnd_parent, &parent_rect );
+ 
+-    todo_wine ok( rect.left == parent_rect.left, "rect.left = %ld, expected %ld\n", rect.left, parent_rect.left );
+-    todo_wine ok( rect.top == parent_rect.top, "rect.top = %ld, expected %ld\n", rect.top, parent_rect.top );
+-    todo_wine ok( rect.right == parent_rect.right, "rect.right = %ld, expected %ld\n", rect.right, parent_rect.right );
+-    todo_wine ok( rect.bottom == parent_rect.bottom, "rect.bottom = %ld, expected %ld\n", rect.bottom, parent_rect.bottom );
++    ok( rect.left == parent_rect.left, "rect.left = %ld, expected %ld\n", rect.left, parent_rect.left );
++    ok( rect.top == parent_rect.top, "rect.top = %ld, expected %ld\n", rect.top, parent_rect.top );
++    ok( rect.right == parent_rect.right, "rect.right = %ld, expected %ld\n", rect.right, parent_rect.right );
++    ok( rect.bottom == parent_rect.bottom, "rect.bottom = %ld, expected %ld\n", rect.bottom, parent_rect.bottom );
+ 
+     hdc = GetDC( hwnd_parent );
+     todo_wine ok( GetPixel( hdc, 60, 60 ) == cr, "error drawing outside of window client area\n" );
+@@ -561,7 +561,6 @@ static void test_cropped_parentdc_paint_clipbox(void)
+     IntersectRect( &expect_rect, &toplevel_rect, &parent_rect );
+ 
+     MapWindowPoints( hwnd_child, hwnd_container, (POINT *)&rect, 2 );
+-    todo_wine
+     ok( EqualRect( &rect, &expect_rect ), "rect = %s, expected %s\n",
+         wine_dbgstr_rect( &rect ), wine_dbgstr_rect( &expect_rect ) );
+ 
+diff --git a/dlls/user32/tests/win.c b/dlls/user32/tests/win.c
+index 8de4cdd276e..372d9dea153 100644
+--- a/dlls/user32/tests/win.c
++++ b/dlls/user32/tests/win.c
+@@ -6411,15 +6411,15 @@ static void test_csparentdc(void)
+    const struct parentdc_test test1 = 
+    {
+         {{0, 0, 150, 150}, {0, 0, 150, 150}, {0, 0, 150, 150}}, nothing_todo,
+-        {{0, 0, 40, 40}, {-20, -20, 130, 130}, {0, 0, 40, 40}}, {{0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}},
+-        {{0, 0, 40, 40}, {-40, -40, 110, 110}, {0, 0, 40, 40}}, {{0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}},
++        {{0, 0, 40, 40}, {-20, -20, 130, 130}, {0, 0, 40, 40}}, nothing_todo,
++        {{0, 0, 40, 40}, {-40, -40, 110, 110}, {0, 0, 40, 40}}, nothing_todo,
+    };
+ 
+    const struct parentdc_test test2 = 
+    {
+         {{0, 0, 150, 150}, {0, 0, 50, 50}, {0, 0, 50, 50}}, nothing_todo,
+-        {{0, 0, 40, 40}, {-20, -20, 30, 30}, {0, 0, 30, 30}}, {{0, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 0, 0}},
+-        {{0, 0, 40, 40}, {-40, -40, 10, 10}, {0, 0, 10, 10}}, {{0, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 0, 0}},
++        {{0, 0, 40, 40}, {-20, -20, 30, 30}, {0, 0, 30, 30}}, nothing_todo,
++        {{0, 0, 40, 40}, {-40, -40, 10, 10}, {0, 0, 10, 10}}, nothing_todo,
+    };
+ 
+    const struct parentdc_test test3 = 
+@@ -6440,7 +6440,7 @@ static void test_csparentdc(void)
+    {
+         {{0, 0, 150, 150}, {20, 20, 60, 60}, {20, 20, 60, 60}}, nothing_todo,
+         {{0, 0, 40, 40}, {-20, -20, 130, 130}, {0, 0, 40, 40}}, {{0, 0, 0, 0}, {1, 1, 1, 1}, {0, 0, 0, 0}},
+-        {{0, 0, 40, 40}, {-20, -20, 20, 20}, {0, 0, 20, 20}}, {{0, 0, 0, 0}, {1, 1, 0, 0}, {0, 0, 0, 0}},
++        {{0, 0, 40, 40}, {-20, -20, 20, 20}, {0, 0, 20, 20}}, nothing_todo,
+    };
+ 
+    const struct parentdc_test test6 = 
+diff --git a/dlls/win32u/dce.c b/dlls/win32u/dce.c
+index 86dd2393c2a..2d69a9091e9 100644
+--- a/dlls/win32u/dce.c
++++ b/dlls/win32u/dce.c
+@@ -1569,11 +1569,20 @@ static HRGN send_ncpaint( HWND hwnd, HWND *child, UINT *flags )
+             update.left < rects.client.left || update.top < rects.client.top ||
+             update.right > rects.client.right || update.bottom > rects.client.bottom)
+         {
+-            client_rgn = NtGdiCreateRectRgn( rects.client.left, rects.client.top, rects.client.right, rects.client.bottom );
+-            NtGdiCombineRgn( client_rgn, client_rgn, whole_rgn, RGN_AND );
++            if (get_class_long( hwnd, GCL_STYLE, FALSE ) & CS_PARENTDC)
++            {
++                client_rgn = NtGdiCreateRectRgn( 0, 0, 0, 0 );
++                NtGdiCombineRgn( client_rgn, whole_rgn, 0, RGN_COPY );
++            }
++            else
++            {
++                client_rgn = NtGdiCreateRectRgn( rects.client.left, rects.client.top, rects.client.right, rects.client.bottom );
++                NtGdiCombineRgn( client_rgn, client_rgn, whole_rgn, RGN_AND );
++            }
+ 
+             /* check if update rgn contains complete nonclient area */
+-            if (type == SIMPLEREGION && EqualRect( &rects.window, &update ))
++            if (type == SIMPLEREGION && update.left <= rects.window.left && update.top <= rects.window.top &&
++                update.right >= rects.window.right && update.bottom >= rects.window.bottom)
+             {
+                 NtGdiDeleteObjectApp( whole_rgn );
+                 whole_rgn = (HRGN)1;
+-- 
+GitLab
+

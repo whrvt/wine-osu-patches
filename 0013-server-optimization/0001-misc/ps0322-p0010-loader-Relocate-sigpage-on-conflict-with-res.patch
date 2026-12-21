@@ -34,10 +34,10 @@ Notes:
  1 file changed, 70 insertions(+), 5 deletions(-)
 
 diff --git a/loader/preloader.c b/loader/preloader.c
-index 11111111111..11111111111 100644
+index 62806839204..4637be89595 100644
 --- a/loader/preloader.c
 +++ b/loader/preloader.c
-@@ -254,9 +254,12 @@ struct linebuffer
+@@ -255,9 +255,12 @@ struct linebuffer
   */
  enum vma_type_flags
  {
@@ -53,7 +53,7 @@ index 11111111111..11111111111 100644
  };
  
  struct vma_area
-@@ -289,7 +292,10 @@ enum remap_policy
+@@ -290,7 +293,10 @@ enum remap_policy
      REMAP_POLICY_SKIP = 2,
      LAST_REMAP_POLICY,
  
@@ -65,7 +65,7 @@ index 11111111111..11111111111 100644
  };
  
  /*
-@@ -1975,6 +1981,10 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
+@@ -1979,6 +1985,10 @@ static int parse_maps_line( struct vma_area *entry, const char *line )
              item.type_flags |= VMA_VDSO;
          else if (wld_strcmp(ptr, "[vvar]") == 0)
              item.type_flags |= VMA_VVAR;
@@ -76,7 +76,7 @@ index 11111111111..11111111111 100644
      }
  
      *entry = item;
-@@ -2487,6 +2497,55 @@ remap_restore:
+@@ -2491,6 +2501,55 @@ remap_restore:
      return -1;
  }
  
@@ -132,7 +132,7 @@ index 11111111111..11111111111 100644
  /*
   * map_reserve_preload_ranges
   *
-@@ -2542,6 +2601,7 @@ void* wld_start( void **stack )
+@@ -2542,6 +2601,7 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      struct wine_preload_info **wine_main_preload_info;
      struct preloader_state state = { 0 };
      struct vma_area_list vma_list = { NULL };
@@ -140,7 +140,7 @@ index 11111111111..11111111111 100644
  
      parse_stackargs( &state.s, *stack );
  
-@@ -2574,7 +2634,12 @@ void* wld_start( void **stack )
+@@ -2574,7 +2634,12 @@ void* __attribute__((retain,used)) wld_start( void **stack )
      alloc_scan_vma( &vma_list );
      map_reserve_preload_ranges( &vma_list, &state.s );
  
@@ -154,7 +154,6 @@ index 11111111111..11111111111 100644
  
      /* add an executable page at the top of the address space to defeat
       * broken no-exec protections that play with the code selector limit */
-
 -- 
 0.0.0
 

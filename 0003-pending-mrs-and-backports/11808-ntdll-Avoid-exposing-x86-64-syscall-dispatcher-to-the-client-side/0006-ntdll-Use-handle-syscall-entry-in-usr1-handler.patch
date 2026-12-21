@@ -1,0 +1,25 @@
+From 13147b463f062b7c64e3a40eed19726040148518 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Mon, 31 Aug 2026 16:43:01 +0200
+Subject: [PATCH] ntdll: Use handle_syscall_entry in usr1_handler.
+
+---
+ dlls/ntdll/unix/signal_x86_64.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 0d57ad9b6a9..e7ed81c5edd 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2583,6 +2583,8 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+     ucontext_t *sigcontext = _sigcontext;
+     struct thread_data *data = init_handler( sigcontext );
+ 
++    handle_syscall_entry( data, sigcontext );
++
+     if (!data->teb)
+     {
+         server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
+-- 
+GitLab
+

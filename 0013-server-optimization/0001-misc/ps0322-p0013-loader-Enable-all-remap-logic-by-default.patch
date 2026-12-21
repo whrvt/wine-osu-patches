@@ -15,10 +15,10 @@ Notes:
  1 file changed, 3 insertions(+), 3 deletions(-)
 
 diff --git a/loader/preloader.c b/loader/preloader.c
-index 11111111111..11111111111 100644
+index de35847ab81..6b6593fb2f2 100644
 --- a/loader/preloader.c
 +++ b/loader/preloader.c
-@@ -293,11 +293,11 @@ enum remap_policy
+@@ -294,11 +294,11 @@ enum remap_policy
      REMAP_POLICY_SKIP = 2,
      LAST_REMAP_POLICY,
  
@@ -33,7 +33,6 @@ index 11111111111..11111111111 100644
  };
  
  /*
-
 -- 
 0.0.0
 

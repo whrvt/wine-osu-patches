@@ -8,12 +8,12 @@ Subject: [PATCH 0427/1533] ntdll/loader: add support for overriding
  dlls/kernel32/heap.c           |  8 +++++++-
  dlls/ntdll/ntdll.spec          |  1 +
  dlls/ntdll/unix/unix_private.h |  2 ++
- dlls/ntdll/unix/virtual.c      | 22 ++++++++++++++++++++--
+ dlls/ntdll/unix/virtual.c      | 23 +++++++++++++++++++++--
  dlls/wow64/system.c            |  6 ++++++
- 5 files changed, 36 insertions(+), 3 deletions(-)
+ 5 files changed, 37 insertions(+), 3 deletions(-)
 
 diff --git a/dlls/kernel32/heap.c b/dlls/kernel32/heap.c
-index 1ec2f5cce0d..10f6895478e 100644
+index 834f4d07e9b..4d27b38ddca 100644
 --- a/dlls/kernel32/heap.c
 +++ b/dlls/kernel32/heap.c
 @@ -42,6 +42,8 @@
@@ -53,32 +53,32 @@ index 1ec2f5cce0d..10f6895478e 100644
          if (lpBuffer->dwTotalPhys > MAXLONG) lpBuffer->dwTotalPhys = MAXLONG;
          if (lpBuffer->dwAvailPhys > MAXLONG) lpBuffer->dwAvailPhys = MAXLONG;
 diff --git a/dlls/ntdll/ntdll.spec b/dlls/ntdll/ntdll.spec
-index 850299f22ee..805aaf188c8 100644
+index 7c379003a6c..8959615bddd 100644
 --- a/dlls/ntdll/ntdll.spec
 +++ b/dlls/ntdll/ntdll.spec
-@@ -1733,3 +1733,4 @@ # Version
+@@ -1792,3 +1792,4 @@
  @ cdecl wine_get_version()
  @ cdecl wine_get_build_id()
  @ cdecl wine_get_host_version(ptr ptr)
 +@ stdcall -syscall __wine_needs_override_large_address_aware()
 diff --git a/dlls/ntdll/unix/unix_private.h b/dlls/ntdll/unix/unix_private.h
-index c2292765ffb..20fb3b6b7c9 100644
+index ce34219a23b..8cb4b0ed243 100644
 --- a/dlls/ntdll/unix/unix_private.h
 +++ b/dlls/ntdll/unix/unix_private.h
-@@ -529,4 +529,6 @@ static inline NTSTATUS map_section( HANDLE mapping, void **ptr, SIZE_T *size, UL
-                                0, NULL, size, ViewShare, 0, protect );
+@@ -769,4 +769,6 @@ static inline DWORD arch_flags_reg_from_user( DWORD flags, USHORT machine )
+     }
  }
  
 +BOOL WINAPI __wine_needs_override_large_address_aware(void);
 +
  #endif /* __NTDLL_UNIX_PRIVATE_H */
 diff --git a/dlls/ntdll/unix/virtual.c b/dlls/ntdll/unix/virtual.c
-index 90227f79ae3..3f5cfa5bcd1 100644
+index 95b8e27b81c..4aa007a2b49 100644
 --- a/dlls/ntdll/unix/virtual.c
 +++ b/dlls/ntdll/unix/virtual.c
-@@ -5145,6 +5145,24 @@ static void virtual_release_address_space(void)
- 
- #endif  /* _WIN64 */
+@@ -3872,6 +3872,25 @@ static struct thread_data *init_thread_data( void *ptr )
+     return data;
+ }
  
 +BOOL WINAPI __wine_needs_override_large_address_aware(void)
 +{
@@ -98,30 +98,35 @@ index 90227f79ae3..3f5cfa5bcd1 100644
 +    return (main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)
 +           || __wine_needs_override_large_address_aware();
 +}
++
+ /* enable use of a large address space when allowed by the application */
+ static void set_large_address_space(void)
+ {
+@@ -3889,7 +3908,7 @@ static void set_large_address_space(void)
  
- /***********************************************************************
-  *           virtual_set_large_address_space
-@@ -5164,11 +5182,11 @@ void virtual_set_large_address_space(void)
-                 free_reserved_memory( 0, (char *)0x7ffe0000 );
- #endif
-         }
--        else user_space_wow_limit = ((main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE) ? limit_4g : limit_2g) - 1;
-+        else user_space_wow_limit = (is_large_address_aware() ? limit_4g : limit_2g) - 1;
-     }
-     else
+     if (is_win64)
      {
--        if (!(main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)) return;
-+        if (!is_large_address_aware()) return;
-         free_reserved_memory( (char *)0x80000000, address_space_limit );
+-        if (main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE)
++        if (is_large_address_aware())
+         {
+             user_space_wow_limit = limit_4g - 1;
+             /* block a bit of top memory: some apps break if the entire high 2G is available */
+@@ -3901,7 +3920,7 @@ static void set_large_address_space(void)
+             set_mem_area_state( (void *)0x7fff0000, 0x10000, AREA_BLOCKED );
+         }
      }
-     user_space_limit = working_set_limit = address_space_limit;
+-    else if (!(main_image_info.ImageCharacteristics & IMAGE_FILE_LARGE_ADDRESS_AWARE))
++    else if (!is_large_address_aware())
+     {
+         reserve_area( (void *)limit_2g, host_addr_space_limit );
+         return;
 diff --git a/dlls/wow64/system.c b/dlls/wow64/system.c
-index 35032d31cfc..51c568fedda 100644
+index eb57d35f41e..8b108b406d6 100644
 --- a/dlls/wow64/system.c
 +++ b/dlls/wow64/system.c
-@@ -821,3 +821,9 @@ NTSTATUS WINAPI wow64___wine_set_unix_env( UINT *args )
- 
-     return __wine_set_unix_env( var, val );
+@@ -886,3 +886,9 @@ NTSTATUS WINAPI wow64_NtWow64GetNativeSystemInformation( UINT *args )
+         return STATUS_INVALID_INFO_CLASS;
+     }
  }
 +
 +BOOL WINAPI __wine_needs_override_large_address_aware(void);

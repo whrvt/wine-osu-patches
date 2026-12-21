@@ -5,17 +5,14 @@ Subject: [PATCH 2005/7] win32u, winex11.drv: Use input shared memory for
  NtUserGetCursor.
 
 ---
- dlls/win32u/cursoricon.c | 10 ++++++++++
- dlls/win32u/sysparams.c  |  3 +++
- dlls/winex11.drv/mouse.c | 11 +++++++++++
- include/ntuser.h         |  1 +
- 4 files changed, 25 insertions(+)
+ dlls/win32u/cursoricon.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
 
 diff --git a/dlls/win32u/cursoricon.c b/dlls/win32u/cursoricon.c
-index 11111111111..11111111111 100644
+index 1dfcb6e2381..474fdb6797e 100644
 --- a/dlls/win32u/cursoricon.c
 +++ b/dlls/win32u/cursoricon.c
-@@ -133,8 +133,16 @@ HCURSOR WINAPI NtUserSetCursor( HCURSOR cursor )
+@@ -138,11 +138,19 @@ HCURSOR WINAPI NtUserSetCursor( HCURSOR cursor )
   */
  HCURSOR WINAPI NtUserGetCursor(void)
  {
@@ -23,6 +20,9 @@ index 11111111111..11111111111 100644
 +    const input_shm_t *input_shm;
 +    NTSTATUS status;
      HCURSOR ret;
+ 
+     if (!ReadNoFence( &has_set_cursor ))
+         return LoadImageW( NULL, (LPCWSTR)IDC_WAIT, IMAGE_CURSOR, 0, 0, LR_SHARED | LR_DEFAULTSIZE );
  
 +    while ((status = get_shared_input( 0, &lock, &input_shm )) == STATUS_PENDING)
 +    {

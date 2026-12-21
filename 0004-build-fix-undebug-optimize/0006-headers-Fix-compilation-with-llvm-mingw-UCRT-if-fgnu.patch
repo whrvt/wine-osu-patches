@@ -5,13 +5,31 @@ Subject: [PATCH] headers: Fix compilation with llvm-mingw UCRT if
  -fgnuc-version>=5.
 
 ---
- include/msvcrt/intrin.h                | 4 ++++
- libs/faudio/src/FAudio_internal_simd.c | 4 ++++
- libs/tiff/libtiff/tif_predict.c        | 4 ++++
- 3 files changed, 12 insertions(+)
+ dlls/dsound/mixer.c                      | 4 ++++
+ include/msvcrt/intrin.h                  | 4 ++++
+ libs/faudio/src/FAudio_internal_simd.c   | 4 ++++
+ libs/ffmpeg/libavutil/x86/intreadwrite.h | 4 ++++
+ libs/symcrypt/inc/symcrypt_internal.h    | 4 ++++
+ libs/tiff/libtiff/tif_predict.c          | 4 ++++
+ 6 files changed, 24 insertions(+)
 
+diff --git a/dlls/dsound/mixer.c b/dlls/dsound/mixer.c
+index 5913e92af4b..b98f326128a 100644
+--- a/dlls/dsound/mixer.c
++++ b/dlls/dsound/mixer.c
+@@ -26,6 +26,10 @@
+ #include <stdarg.h>
+ #include <math.h>	/* Insomnia - pow() function */
+ #ifdef __SSE__
++#if defined(__clang__) && (defined(__MINGW64__) || defined(__MINGW32__))
++#define __mingw_aligned_malloc _aligned_malloc
++#define __mingw_aligned_free _aligned_free
++#endif
+ #include <xmmintrin.h>
+ #endif
+ 
 diff --git a/include/msvcrt/intrin.h b/include/msvcrt/intrin.h
-index b20fb1b56d0..1c9e816a547 100644
+index d4758df865f..f52dff469ee 100644
 --- a/include/msvcrt/intrin.h
 +++ b/include/msvcrt/intrin.h
 @@ -8,6 +8,10 @@
@@ -26,7 +44,7 @@ index b20fb1b56d0..1c9e816a547 100644
  #endif
  
 diff --git a/libs/faudio/src/FAudio_internal_simd.c b/libs/faudio/src/FAudio_internal_simd.c
-index 7b7997b2ad0..6c830d9a239 100644
+index 27a130495ae..dd6f9bb9162 100644
 --- a/libs/faudio/src/FAudio_internal_simd.c
 +++ b/libs/faudio/src/FAudio_internal_simd.c
 @@ -69,6 +69,10 @@
@@ -40,8 +58,38 @@ index 7b7997b2ad0..6c830d9a239 100644
  #include <emmintrin.h>
  #define HAVE_SSE2_INTRINSICS 1
  #endif
+diff --git a/libs/ffmpeg/libavutil/x86/intreadwrite.h b/libs/ffmpeg/libavutil/x86/intreadwrite.h
+index c92b75ed124..ae7f6d34bfa 100644
+--- a/libs/ffmpeg/libavutil/x86/intreadwrite.h
++++ b/libs/ffmpeg/libavutil/x86/intreadwrite.h
+@@ -24,6 +24,10 @@
+ #include <stdint.h>
+ #include "config.h"
+ #if HAVE_INTRINSICS_SSE2 && defined(__SSE2__)
++#if defined(__clang__) && (defined(__MINGW64__) || defined(__MINGW32__))
++#define __mingw_aligned_malloc _aligned_malloc
++#define __mingw_aligned_free _aligned_free
++#endif
+ #include <emmintrin.h>
+ #endif
+ #include "libavutil/attributes.h"
+diff --git a/libs/symcrypt/inc/symcrypt_internal.h b/libs/symcrypt/inc/symcrypt_internal.h
+index 6896baf9d4a..b26b54d01a3 100644
+--- a/libs/symcrypt/inc/symcrypt_internal.h
++++ b/libs/symcrypt/inc/symcrypt_internal.h
+@@ -317,6 +317,10 @@ C_ASSERT( (SYMCRYPT_ALIGN_VALUE & (SYMCRYPT_ALIGN_VALUE - 1 )) == 0 );
+ //
+ #pragma prefast(push)
+ #pragma prefast(disable: 28251, "Windows headers define _mm_clflush with SAL annotation, Intel header doesn't have SAL annotation leading to inconsistent annotation errors")
++#if defined(__clang__) && (defined(__MINGW64__) || defined(__MINGW32__))
++#define __mingw_aligned_malloc _aligned_malloc
++#define __mingw_aligned_free _aligned_free
++#endif
+ #include <emmintrin.h>
+ #pragma prefast(pop)
+ #endif
 diff --git a/libs/tiff/libtiff/tif_predict.c b/libs/tiff/libtiff/tif_predict.c
-index a4512f393b9..afc695c4a21 100644
+index a551ab2565f..2d06b0b4a01 100644
 --- a/libs/tiff/libtiff/tif_predict.c
 +++ b/libs/tiff/libtiff/tif_predict.c
 @@ -31,6 +31,10 @@
