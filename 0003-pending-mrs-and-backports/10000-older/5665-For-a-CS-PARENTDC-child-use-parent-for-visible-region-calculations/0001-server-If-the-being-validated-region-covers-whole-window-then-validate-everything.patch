@@ -1,0 +1,47 @@
+From e1c6820a6e7a3c61dc52b0b3c5b319b0e6dfdaec Mon Sep 17 00:00:00 2001
+From: Dmitry Timoshkov <dmitry@baikal.ru>
+Date: Tue, 14 May 2024 14:42:00 +0300
+Subject: [PATCH] server: If the being validated region covers whole window
+ then validate everything.
+
+This is a preparational patch, fixes in the final patch depend on it.
+
+Signed-off-by: Dmitry Timoshkov <dmitry@baikal.ru>
+---
+ server/window.c | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/server/window.c b/server/window.c
+index 3cd82b0c3fd..f77b86896b9 100644
+--- a/server/window.c
++++ b/server/window.c
+@@ -1675,7 +1675,25 @@ static void redraw_window( struct window *win, struct region *region, unsigned i
+             const int frame = nested;  /* validating nested child; include frame */
+             if ((tmp = crop_region_to_win_rect( win, region, frame )))
+             {
+-                if (!subtract_region( tmp, win->update_region, tmp ))
++                struct region *window_rgn = create_empty_region();
++                if (window_rgn)
++                {
++                    struct rectangle rect = win->window_rect;
++
++                    offset_rect( &rect, -rect.left, -rect.top );
++                    set_region_rect( window_rgn, &rect );
++
++                    if (subtract_region( window_rgn, window_rgn, tmp ) && is_region_empty( window_rgn ))
++                    {
++                        /* region covers whole window: validate everything */
++                        free_region( tmp );
++                        tmp = NULL;
++                    }
++
++                    free_region( window_rgn );
++                }
++
++                if (tmp && !subtract_region( tmp, win->update_region, tmp ))
+                 {
+                     free_region( tmp );
+                     return;
+-- 
+GitLab
+

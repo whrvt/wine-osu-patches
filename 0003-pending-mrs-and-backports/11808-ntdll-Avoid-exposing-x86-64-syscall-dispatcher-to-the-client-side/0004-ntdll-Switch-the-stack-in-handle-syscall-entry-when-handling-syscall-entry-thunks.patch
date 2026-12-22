@@ -1,0 +1,136 @@
+From 04c30736ffee4f836249c2912ca094998189bfb6 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Mon, 31 Aug 2026 16:03:11 +0200
+Subject: [PATCH] ntdll: Switch the stack in handle_syscall_entry when handling
+ syscall entry thunks.
+
+---
+ dlls/ntdll/unix/signal_x86_64.c | 55 +++++++++++++++++++++++++++------
+ 1 file changed, 46 insertions(+), 9 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index d0810183822..29de1120d97 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1859,9 +1859,12 @@ static inline DWORD is_privileged_instr( CONTEXT *context )
+ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigcontext )
+ {
+     struct syscall_frame *frame = get_syscall_frame( data );
++    XSAVE_FORMAT *xsave;
+ 
+     extern const ULONG_PTR __wine_syscall_dispatcher_prolog_end_ptr;
+-    extern const ULONG_PTR __wine_unix_call_dispatcher_prolog_end_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_kernel_stack_ptr;
++
++    extern const ULONG_PTR __wine_unix_call_dispatcher_kernel_stack_ptr;
+ 
+     if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher_instrumentation)
+         RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher;
+@@ -1871,22 +1874,20 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+     {
+         if (RIP_sig( sigcontext ) < __wine_syscall_dispatcher_prolog_end_ptr)
+         {
+-            frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+-            RSP_sig( sigcontext ) += sizeof(ULONG64);
++            frame->rip = *(ULONG64 *)RSP_sig( sigcontext ) - 0xb;
++            frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
+         }
+         RCX_sig( sigcontext ) = (ULONG64)frame;
+-        RIP_sig( sigcontext ) = __wine_syscall_dispatcher_prolog_end_ptr;
++        RIP_sig( sigcontext ) = __wine_syscall_dispatcher_kernel_stack_ptr;
+         frame->restore_flags = 0;
+         if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+     }
+     else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
+     {
+         frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+-        RAX_sig( sigcontext ) = (ULONG64)frame;
+-        RSP_sig( sigcontext ) += sizeof(ULONG64);
+-        RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_prolog_end_ptr;
++        frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
++        RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_kernel_stack_ptr;
+         frame->restore_flags = 0;
+-        fixup_frame_fpu_state( frame, sigcontext );
+     }
+     else return FALSE;
+ 
+@@ -1898,7 +1899,35 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+         EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
+         frame->restore_flags |= CONTEXT_CONTROL;
+     }
++    frame->rbx = RBX_sig( sigcontext );
++    frame->rdx = RDX_sig( sigcontext );
++    frame->rsi = RSI_sig( sigcontext );
++    frame->rdi = RDI_sig( sigcontext );
++    frame->r12 = R12_sig( sigcontext );
++    frame->r13 = R13_sig( sigcontext );
++    frame->r14 = R14_sig( sigcontext );
++    frame->r15 = R15_sig( sigcontext );
++    frame->cs  = CS_sig( sigcontext );
++    frame->ss  = SS_sig( sigcontext );
++    frame->rbp = RBP_sig( sigcontext );
++    frame->syscall_id = RAX_sig( sigcontext );
++
++    memset( &frame->xstate, 0, sizeof(frame->xstate) );
++    if (user_shared_data->XState.CompactionEnabled)
++        frame->xstate.CompactionMask = 0x8000000000000000 | user_shared_data->XState.EnabledFeatures;
++
++    if ((xsave = FPU_sig( sigcontext )))
++    {
++        XSAVE_AREA_HEADER *xs;
++        frame->xsave = *xsave;
++        frame->xstate.Mask = XSTATE_MASK_LEGACY;
++        if ((xs = XState_sig( xsave ))) copy_xstate( &frame->xstate, xs, XSTATE_MASK_AVX );
++    }
+ 
++    R13_sig(sigcontext) = (ULONG64)data->teb;
++    R15_sig(sigcontext) = frame->rsp + 0x28;
++    RBP_sig(sigcontext) = (ULONG64)&frame->rbp;
++    RSP_sig(sigcontext) = (ULONG64)frame;
+     return TRUE;
+ }
+ 
+@@ -1915,7 +1944,8 @@ static void handle_syscall_opcode( ucontext_t *sigcontext, struct thread_data *d
+ 
+     TRACE_(seh)( "rax %#lx, rip %#lx.\n", (long)RAX_sig(sigcontext), (long)RIP_sig(sigcontext) );
+ 
+-    frame->rip = RIP_sig(sigcontext) + 0xb;
++    frame->rip = RIP_sig(sigcontext);
++    frame->rsp = RSP_sig(sigcontext);
+     RIP_sig(sigcontext) = __wine_syscall_dispatcher_prolog_end_ptr;
+     handle_syscall_entry( data, sigcontext );
+     leave_handler( data, sigcontext );
+@@ -3108,6 +3138,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI(".cfi_offset %r15,-0x38\n\t")
+                    __ASM_CFI(".cfi_undefined %rdi\n\t")
+                    __ASM_CFI(".cfi_undefined %rsi\n\t")
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") ":\n\t"
+                    /* When on the kernel stack, use %r13 instead of %gs to access the TEB.
+                     * (on macOS, signal handlers set gsbase to pthread_teb when on the kernel stack).
+                     */
+@@ -3428,6 +3459,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI(".cfi_offset %r15,-0x38\n\t")
+                    __ASM_CFI(".cfi_undefined %rdi\n\t")
+                    __ASM_CFI(".cfi_undefined %rsi\n\t")
++                   __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_kernel_stack") ":\n\t"
+                    "movq %rcx,%r10\n\t"
+ #ifdef __linux__
+                    "movb $0,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
+@@ -3522,9 +3554,14 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_gs_load_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_kernel_stack_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") )
++
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_gs_load_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_kernel_stack_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_kernel_stack") )
+ 
+ #endif  /* __x86_64__ */
+-- 
+GitLab
+

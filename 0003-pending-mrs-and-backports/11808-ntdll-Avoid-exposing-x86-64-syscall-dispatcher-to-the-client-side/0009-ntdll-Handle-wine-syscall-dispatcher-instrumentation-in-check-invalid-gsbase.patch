@@ -1,0 +1,72 @@
+From df2125abefe813ebf3ca7726c7d8b3f8e1372c31 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sat, 21 Nov 2026 22:08:09 +0100
+Subject: [PATCH] ntdll: Handle __wine_syscall_dispatcher_instrumentation in
+ check_invalid_gsbase.
+
+And remove no longer needed gs_load labels.
+---
+ dlls/ntdll/unix/signal_x86_64.c | 12 ++----------
+ 1 file changed, 2 insertions(+), 10 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 5adb5e20066..ae4e1efe8c3 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2219,9 +2219,6 @@ static BOOL handle_syscall_fault( struct thread_data *data, ucontext_t *sigconte
+  */
+ static inline BOOL check_invalid_gsbase( struct thread_data *data, ucontext_t *ucontext )
+ {
+-    extern const void *__wine_syscall_dispatcher_gs_load_ptr;
+-    extern const void *__wine_unix_call_dispatcher_gs_load_ptr;
+-
+     const void *rip = (void *)RIP_sig(ucontext);
+     BYTE instr[16];
+     unsigned int i, len, prefix_count = 0;
+@@ -2246,7 +2243,8 @@ static inline BOOL check_invalid_gsbase( struct thread_data *data, ucontext_t *u
+ 
+     if (cur_gsbase == (ULONG_PTR)data->teb) return FALSE;
+ 
+-    if (rip != __wine_syscall_dispatcher_gs_load_ptr && rip != __wine_unix_call_dispatcher_gs_load_ptr)
++    if (rip != __wine_syscall_dispatcher && rip != __wine_syscall_dispatcher_instrumentation &&
++        rip != __wine_unix_call_dispatcher)
+     {
+         len = virtual_uninterrupted_read_memory( rip, instr, sizeof(instr) );
+         if (!len) return FALSE;
+@@ -3058,7 +3056,6 @@ __ASM_GLOBAL_FUNC( signal_start_thread,
+  *           __wine_syscall_dispatcher
+  */
+ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+-                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") ":\n\t"
+                    "movq %gs:0x378,%rcx\n\t"       /* thread_data->syscall_frame */
+                    "leaq 8(%rsp),%r11\n\t"
+                    "movq %r11,0x88(%rcx)\n\t"      /* frame->rsp */
+@@ -3426,7 +3423,6 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_instrumentation,
+  *           __wine_unix_call_dispatcher
+  */
+ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+-                   __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") ":\n\t"
+                    "movq %gs:0x378,%rax\n\t"       /* thread_data->syscall_frame */
+                    "leaq 8(%rsp),%r11\n\t"
+                    "movq %r11,0x88(%rax)\n\t"      /* frame->rsp */
+@@ -3571,8 +3567,6 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+ 
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") )
+-__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_gs_load_ptr"),
+-                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_fpu_store_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_fpu_store") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_kernel_stack_ptr"),
+@@ -3582,8 +3576,6 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_instrumentation_prol
+ 
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") )
+-__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_gs_load_ptr"),
+-                      __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_fpu_store_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_fpu_store") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_kernel_stack_ptr"),
+-- 
+GitLab
+

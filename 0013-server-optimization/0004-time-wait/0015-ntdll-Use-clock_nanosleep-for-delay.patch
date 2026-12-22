@@ -1,0 +1,92 @@
+From da4b6547237446f3f470178e506c588ae7fc9870 Mon Sep 17 00:00:00 2001
+From: William Horvath <william@horvath.blog>
+Date: Wed, 12 Feb 2025 14:04:16 -0800
+Subject: [PATCH] ntdll: Use clock_nanosleep for delay.
+
+(rebase note: on top of upstream 48d67d33670, nonzero timeouts no longer
+yield before sleeping.)
+---
+ dlls/ntdll/unix/sync.c | 43 ++++++++++++++++++++++++++++--------------
+ 1 file changed, 29 insertions(+), 14 deletions(-)
+
+diff --git a/dlls/ntdll/unix/sync.c b/dlls/ntdll/unix/sync.c
+index 32c22cbd2b0..c486e172ffd 100644
+--- a/dlls/ntdll/unix/sync.c
++++ b/dlls/ntdll/unix/sync.c
+@@ -78,6 +78,8 @@
+ 
+ WINE_DEFAULT_DEBUG_CHANNEL(sync);
+ 
++#define TICKS_1601_TO_1970 (SECS_1601_TO_1970 * TICKSPERSEC)
++
+ HANDLE keyed_event = 0;
+ int inproc_device_fd = -1;
+ 
+@@ -2508,7 +2510,8 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+ 
+     if (!timeout || timeout->QuadPart == TIMEOUT_INFINITE)  /* sleep forever */
+     {
+-        for (;;) select( 0, NULL, NULL, NULL, NULL );
++        struct timespec ts = { .tv_sec = ~0UL >> 1, .tv_nsec = 0 };
++        while (clock_nanosleep( CLOCK_MONOTONIC, 0, &ts, &ts ) == EINTR);
+     }
+     else if (!timeout->QuadPart)
+     {
+@@ -2516,29 +2519,41 @@ NTSTATUS WINAPI NtDelayExecution( BOOLEAN alertable, const LARGE_INTEGER *timeou
+     }
+     else if (timeout->QuadPart < 0)
+     {
+-        struct timespec ts, rem;
++        struct timespec ts;
+         timeout_t diff = -timeout->QuadPart;
++        /* diff -= 450; rough overhead adjustment (disabled for now...) */
+ 
+         ts.tv_sec  = diff / TICKSPERSEC;
+         ts.tv_nsec = (diff % TICKSPERSEC) * 100;
+-        while (nanosleep( &ts, &rem ) == -1 && errno == EINTR)
+-            ts = rem;
++        while (clock_nanosleep( CLOCK_MONOTONIC, 0, &ts, &ts ) == EINTR);
+     }
+     else
+     {
+         LARGE_INTEGER now;
+-        timeout_t when = timeout->QuadPart, diff;
++        timeout_t when = timeout->QuadPart;
++        struct timespec ts;
++        unsigned int ret;
++
++        when -= 450;
++
++        NtQuerySystemTime( &now );
++        if (when <= now.QuadPart)
++            return STATUS_SUCCESS;
++
++        when -= TICKS_1601_TO_1970;
++        ts.tv_sec  = when / TICKSPERSEC;
++        ts.tv_nsec = (when % TICKSPERSEC) * 100;
+ 
+-        for (;;)
++        do
+         {
+-            struct timespec ts;
+-            NtQuerySystemTime( &now );
+-            diff = when - now.QuadPart;
+-            if (diff <= 0) break;
+-            ts.tv_sec  = diff / TICKSPERSEC;
+-            ts.tv_nsec = (diff % TICKSPERSEC) * 100;
+-            if (nanosleep( &ts, NULL ) != -1 || errno != EINTR) break;
+-        }
++            ret = clock_nanosleep( CLOCK_REALTIME, TIMER_ABSTIME, &ts, NULL );
++            if (ret == EINTR)
++            {
++                LARGE_INTEGER now;
++                NtQuerySystemTime( &now );
++                if (when + TICKS_1601_TO_1970 <= now.QuadPart) break;
++            }
++        } while (ret == EINTR);
+     }
+     return STATUS_SUCCESS;
+ }
+-- 
+2.48.1
+

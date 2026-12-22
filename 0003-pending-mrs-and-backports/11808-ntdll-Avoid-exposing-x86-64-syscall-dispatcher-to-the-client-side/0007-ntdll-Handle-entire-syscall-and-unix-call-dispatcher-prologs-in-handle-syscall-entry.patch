@@ -1,0 +1,73 @@
+From 3601b9de62986ebb78502be277508ef233966968 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sat, 21 Nov 2026 21:46:18 +0100
+Subject: [PATCH] ntdll: Handle entire syscall and unix call dispatcher prologs
+ in handle_syscall_entry.
+
+---
+ dlls/ntdll/unix/signal_x86_64.c | 22 ++++++++++++++++------
+ 1 file changed, 16 insertions(+), 6 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index e7ed81c5edd..536dd2f4275 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1863,14 +1863,17 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+ 
+     extern const ULONG_PTR __wine_syscall_dispatcher_prolog_end_ptr;
+     extern const ULONG_PTR __wine_syscall_dispatcher_kernel_stack_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_instrumentation_prolog_end_ptr;
+ 
++    extern const ULONG_PTR __wine_unix_call_dispatcher_prolog_end_ptr;
+     extern const ULONG_PTR __wine_unix_call_dispatcher_kernel_stack_ptr;
+ 
+-    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher_instrumentation)
++    if (RIP_sig( sigcontext ) >= (ULONG64)__wine_syscall_dispatcher_instrumentation &&
++        RIP_sig( sigcontext ) <= __wine_syscall_dispatcher_instrumentation_prolog_end_ptr)
+         RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher;
+ 
+-    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher ||
+-        RIP_sig( sigcontext ) == __wine_syscall_dispatcher_prolog_end_ptr)
++    if (RIP_sig( sigcontext ) >= (ULONG64)__wine_syscall_dispatcher &&
++        RIP_sig( sigcontext ) <= __wine_syscall_dispatcher_prolog_end_ptr)
+     {
+         if (RIP_sig( sigcontext ) < __wine_syscall_dispatcher_prolog_end_ptr)
+         {
+@@ -1882,10 +1885,14 @@ static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigconte
+         frame->restore_flags = 0;
+         if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+     }
+-    else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
++    else if (RIP_sig( sigcontext ) >= (ULONG64)__wine_unix_call_dispatcher &&
++             RIP_sig( sigcontext ) <= __wine_unix_call_dispatcher_prolog_end_ptr)
+     {
+-        frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+-        frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
++        if (RIP_sig( sigcontext ) < __wine_unix_call_dispatcher_prolog_end_ptr)
++        {
++            frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
++            frame->rsp = RSP_sig( sigcontext ) + sizeof(ULONG64);
++        }
+         RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_kernel_stack_ptr;
+         frame->restore_flags = 0;
+     }
+@@ -3401,6 +3408,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_instrumentation,
+                    "movq %r11,0x70(%rcx)\n\t"      /* frame->rip */
+                    __ASM_CFI_REG_IS_AT2(rip, rcx, 0xf0,0x00)
+                    "movl $0x10000,0xb4(%rcx)\n\t"    /* frame->restore_flags <- RESTORE_FLAGS_INSTRUMENTATION */
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_instrumentation_prolog_end") ":\n\t"
+                    "jmp " __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_prolog_end") )
+ 
+ 
+@@ -3556,6 +3564,8 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_gs_load_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_gs_load") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_kernel_stack_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_instrumentation_prolog_end_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_instrumentation_prolog_end") )
+ 
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") )
+-- 
+GitLab
+

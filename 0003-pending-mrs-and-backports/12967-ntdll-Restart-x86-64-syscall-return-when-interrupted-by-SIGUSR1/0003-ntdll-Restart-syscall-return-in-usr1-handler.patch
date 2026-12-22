@@ -1,0 +1,73 @@
+From 74f762aaad42229efdf0314acf65a6bae1d6931f Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sun, 13 Dec 2026 21:37:20 +0100
+Subject: [PATCH] ntdll: Restart syscall return in usr1_handler.
+
+Ensures a consistent frame and context state and avoids reporting RIP
+in the middle of a syscall return to user space.
+
+(rebase note: on top of !11808; usr1_handler calls handle_syscall_entry
+before the return-restart check (disjoint RIP ranges), and the gs_load
+pointers are gone.)
+---
+ dlls/ntdll/unix/signal_x86_64.c | 24 ++++++++++++++++++++++++
+ 1 file changed, 24 insertions(+)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 6e55a9c2e8d..4e8959f6bd6 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2597,8 +2597,24 @@ static void usr1_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+     ucontext_t *sigcontext = _sigcontext;
+     struct thread_data *data = init_handler( sigcontext );
+ 
++    extern const ULONG_PTR __wine_syscall_dispatcher_return_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_return_instrumentation_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_return_end_ptr;
++
+     handle_syscall_entry( data, sigcontext );
+ 
++    if (RIP_sig(sigcontext) > __wine_syscall_dispatcher_return_ptr &&
++        RIP_sig(sigcontext) <= __wine_syscall_dispatcher_return_end_ptr)
++    {
++        struct syscall_frame *frame = get_syscall_frame( data );
++        if (RIP_sig(sigcontext) >= __wine_syscall_dispatcher_return_instrumentation_ptr)
++            frame->rip = R10_sig(sigcontext);
++        RIP_sig(sigcontext) = __wine_syscall_dispatcher_return_ptr; /* restart a syscall return */
++        RSP_sig(sigcontext) = RCX_sig(sigcontext) = (ULONG64)frame;
++        R13_sig(sigcontext) = (ULONG64)data->teb;
++        if (!(frame->restore_flags & (CONTEXT_INTEGER & ~CONTEXT_AMD64))) RAX_sig(sigcontext) = R8_sig(sigcontext);
++    }
++
+     if (!data->teb)
+     {
+         server_select( NULL, 0, SELECT_INTERRUPTIBLE, 0, NULL, NULL );
+@@ -3354,10 +3370,12 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "testl $0x2,%edx\n\t"          /* CONTEXT_INTEGER */
+                    "jnz 1b\n\t"
+                    "xchgq %r10,(%rsp)\n\t"
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return_instrumentation") ":\n\t"
+                    "pushq %r11\n\t"
+                    /* make sure that if trap flag is set the trap happens on the first instruction after iret */
+                    "andq $~0x4000,(%rsp)\n\t" /* make sure NT flag is not set, or iretq will fault */
+                    "popfq\n\t"
++                   __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return_end") ":\n\t"
+                    "iretq\n"
+ 
+                    /* pop rbp-based kernel stack cfi */
+@@ -3572,6 +3590,12 @@ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_kernel_stack_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_kernel_stack") )
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_instrumentation_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_instrumentation_prolog_end") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_return_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_return_instrumentation_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return_instrumentation") )
++__ASM_GLOBAL_POINTER( __ASM_NAME("__wine_syscall_dispatcher_return_end_ptr"),
++                      __ASM_LOCAL_LABEL("__wine_syscall_dispatcher_return_end") )
+ 
+ __ASM_GLOBAL_POINTER( __ASM_NAME("__wine_unix_call_dispatcher_prolog_end_ptr"),
+                       __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") )
+-- 
+GitLab
+

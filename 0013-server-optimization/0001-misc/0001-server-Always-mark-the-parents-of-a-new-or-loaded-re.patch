@@ -1,0 +1,72 @@
+From 3d5c355ba7ecebc6346aa00814540c9718082292 Mon Sep 17 00:00:00 2001
+From: William Horvath <william@horvath.blog>
+Date: Tue, 22 Dec 2026 11:57:25 -0700
+Subject: [PATCH 1/2] server: Always mark the parents of a new or loaded
+ registry key as dirty.
+
+Values loaded into an existing key with NtLoadKey() were not marked as dirty at all.
+---
+ server/registry.c | 29 +++++++++++++++--------------
+ 1 file changed, 15 insertions(+), 14 deletions(-)
+
+diff --git a/server/registry.c b/server/registry.c
+index e71d02350b2..140256e6b6b 100644
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -379,6 +379,18 @@ static void dump_operation( const struct key *key, const struct key_value *value
+     else fprintf( stderr, "\n" );
+ }
+ 
++/* mark a key and all its parents as dirty (modified) */
++/* the parents of a dirty key must always be dirty too, changes are not saved otherwise */
++static void make_dirty( struct key *key )
++{
++    while (key)
++    {
++        if (key->flags & (KEY_DIRTY|KEY_VOLATILE)) return;  /* nothing to do */
++        key->flags |= KEY_DIRTY;
++        key = get_parent( key );
++    }
++}
++
+ static void key_dump( struct object *obj, int verbose )
+ {
+     struct key *key = (struct key *)obj;
+@@ -416,7 +428,7 @@ static bool key_init( struct object *obj, const void *init_data )
+         set_error( STATUS_CHILD_MUST_BE_VOLATILE );
+         return false;
+     }
+-    else key->flags |= KEY_DIRTY;
++    else make_dirty( key );
+ 
+     return true;
+ }
+@@ -720,17 +732,6 @@ static void key_destroy( struct object *obj )
+     }
+ }
+ 
+-/* mark a key and all its parents as dirty (modified) */
+-static void make_dirty( struct key *key )
+-{
+-    while (key)
+-    {
+-        if (key->flags & (KEY_DIRTY|KEY_VOLATILE)) return;  /* nothing to do */
+-        key->flags |= KEY_DIRTY;
+-        key = get_parent( key );
+-    }
+-}
+-
+ /* mark a key and all its subkeys as clean (not modified) */
+ static void make_clean( struct key *key )
+ {
+@@ -1696,8 +1697,8 @@ static void load_keys( struct key *key, const char *filename, FILE *f, int prefi
+                 release_object( subkey );
+             }
+             if (prefix_len == -1) prefix_len = get_prefix_len( key, p + 1, &info );
+-            if (!(subkey = load_key( key, p + 1, prefix_len, &info, &modif )))
+-                file_read_error( "Error creating key", &info );
++            if ((subkey = load_key( key, p + 1, prefix_len, &info, &modif ))) make_dirty( subkey );
++            else file_read_error( "Error creating key", &info );
+             break;
+         case '@':   /* default value */
+         case '\"':  /* value */

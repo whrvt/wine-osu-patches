@@ -1,0 +1,689 @@
+From a93e37a1b121b2b2fa0274f9ca2e83f069ad2cb1 Mon Sep 17 00:00:00 2001
+From: William Horvath <william@horvath.blog>
+Date: Tue, 22 Dec 2026 11:57:27 -0700
+Subject: [PATCH 2/2] server: Perform the periodic registry save in a separate
+ thread.
+
+Formatting the whole registry can block the server for a long time, about 80 ms
+with a 13 MB system.reg.
+
+Keep an immutable copy of each non-volatile key, and write the files from these
+copies in a separate thread.
+
+The final save on exit still uses the live keys, after waiting for the thread.
+---
+ server/Makefile.in |   2 +-
+ server/registry.c  | 470 +++++++++++++++++++++++++++++++++++++--------
+ 2 files changed, 395 insertions(+), 77 deletions(-)
+
+diff --git a/server/Makefile.in b/server/Makefile.in
+index 1e7b15213c2..2217e88999e 100644
+--- a/server/Makefile.in
++++ b/server/Makefile.in
+@@ -54,6 +54,6 @@ SOURCES = \
+ 	winstation.c
+ 
+ UNIX_CFLAGS = $(INOTIFY_CFLAGS)
+-UNIX_LIBS   = $(LDEXECFLAGS) $(RT_LIBS) $(INOTIFY_LIBS) $(PROCSTAT_LIBS)
++UNIX_LIBS   = $(LDEXECFLAGS) $(RT_LIBS) $(PTHREAD_LIBS) $(INOTIFY_LIBS) $(PROCSTAT_LIBS)
+ 
+ unicode_EXTRADEFS = -DBINDIR="\"${bindir}\"" -DDATADIR="\"${datadir}\""
+diff --git a/server/registry.c b/server/registry.c
+index 140256e6b6b..e589e3c5edf 100644
+--- a/server/registry.c
++++ b/server/registry.c
+@@ -29,6 +29,9 @@
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
++#include <pthread.h>
++#include <sched.h>
++#include <signal.h>
+ #include <stdbool.h>
+ #include <stdio.h>
+ #include <stdarg.h>
+@@ -91,6 +94,7 @@ struct key
+     int               nb_values;   /* count of allocated values in array */
+     struct key_value *values;      /* values array */
+     unsigned int      flags;       /* flags */
++    struct saved_key *saved;       /* copy of the key used for saving */
+     timeout_t         modif;       /* last modification time */
+     struct list       notify_list; /* list of notifications */
+ };
+@@ -115,6 +119,34 @@ struct key_value
+     void             *data;    /* pointer to value data */
+ };
+ 
++/* Copy of a non-volatile key, used to save the registry from a separate thread.
++ *
++ * The copies are never modified once created. Before a save, the main thread replaces the
++ * copies of the keys that are dirty, which includes all the parents of a modified key. The
++ * save thread only accesses the copies, and they are only freed while it is not running. */
++struct saved_key
++{
++    struct saved_key       *next;       /* next in list of copies to free, not used by the save thread */
++    timeout_t               modif;      /* last modification time */
++    unsigned int            flags;      /* key flags */
++    bool                    implicit;   /* key is saved implicitly by saving its subkeys */
++    data_size_t             namelen;    /* length of key name */
++    data_size_t             classlen;   /* length of class name */
++    const WCHAR            *name;       /* key name */
++    const WCHAR            *class;      /* key class */
++    int                     nb_values;  /* number of values */
++    int                     nb_subkeys; /* number of subkeys */
++    const struct key_value *values;     /* values array */
++    const struct saved_key *subkeys[1]; /* subkeys array */
++};
++
++/* path to a saved key, built while walking the tree */
++struct saved_path
++{
++    const struct saved_path *parent;
++    const struct saved_key  *key;
++};
++
+ #define MIN_SUBKEYS  8   /* min. number of allocated subkeys per key */
+ #define MIN_VALUES   8   /* min. number of allocated values per key */
+ 
+@@ -134,19 +166,30 @@ static const WCHAR symlink_value[] = {'S','y','m','b','o','l','i','c','L','i','n
+ static const struct unicode_str symlink_str = { symlink_value, sizeof(symlink_value) };
+ 
+ static void set_periodic_save_timer(void);
++static bool update_saved_branches(void);
+ static struct key_value *find_value( const struct key *key, struct unicode_str name, int *index );
+ 
+ /* information about where to save a registry branch */
+ struct save_branch_info
+ {
+-    struct key  *key;
+-    const char  *filename;
++    struct key             *key;
++    const char             *filename;
++    WCHAR                  *path;     /* full path of the key */
++    data_size_t             pathlen;  /* length of the path */
++    bool                    unsaved;  /* key copies contain changes that are not saved yet */
++    const struct saved_key *saving;   /* key being saved by the save thread, NULL if none */
++    bool                    success;  /* result from the save thread */
+ };
+ 
+ #define MAX_SAVE_BRANCH_INFO 3
+ static int save_branch_count;
+ static struct save_branch_info save_branch_info[MAX_SAVE_BRANCH_INFO];
+ 
++static struct saved_key *saved_free_list;  /* unused key copies, may still be in use by the save thread */
++static pthread_t save_thread_id;
++static bool save_thread_running;           /* save thread was started and not joined yet */
++static int save_thread_done;               /* save thread is finished, set from the thread */
++
+ unsigned int supported_machines_count = 0;
+ unsigned short supported_machines[8];
+ unsigned short native_machine = 0;
+@@ -340,27 +383,40 @@ static int grow_subkeys( struct key *key )
+     return 1;
+ }
+ 
++/* check if a key is saved implicitly by saving its subkeys */
++static bool is_key_implicit( const struct key *key )
++{
++    /* save key if it has either some values or no subkeys, or needs special options */
++    /* keys with no values but subkeys are saved implicitly by saving the subkeys */
++    return key->last_value < 0 && key->last_subkey != -1 && !key->class && !(key->flags & KEY_SYMLINK);
++}
++
++/* dump the key information following the key path */
++static void dump_key_info( timeout_t modif, const WCHAR *class, data_size_t classlen,
++                           unsigned int flags, FILE *f )
++{
++    fprintf( f, "] %u\n", (unsigned int)((modif - ticks_1601_to_1970) / TICKS_PER_SEC) );
++    fprintf( f, "#time=%x%08x\n", (unsigned int)(modif >> 32), (unsigned int)modif );
++    if (class)
++    {
++        fprintf( f, "#class=\"" );
++        dump_strW( class, classlen, f, "\"\"" );
++        fprintf( f, "\"\n" );
++    }
++    if (flags & KEY_SYMLINK) fputs( "#link\n", f );
++}
++
+ /* save a registry and all its subkeys to a text file */
+ static void save_subkeys( const struct key *key, const struct key *base, FILE *f )
+ {
+     int i;
+ 
+     if (key->flags & KEY_VOLATILE) return;
+-    /* save key if it has either some values or no subkeys, or needs special options */
+-    /* keys with no values but subkeys are saved implicitly by saving the subkeys */
+-    if ((key->last_value >= 0) || (key->last_subkey == -1) || key->class || (key->flags & KEY_SYMLINK))
++    if (!is_key_implicit( key ))
+     {
+         fprintf( f, "\n[" );
+         if (key != base) dump_path( key, base, f );
+-        fprintf( f, "] %u\n", (unsigned int)((key->modif - ticks_1601_to_1970) / TICKS_PER_SEC) );
+-        fprintf( f, "#time=%x%08x\n", (unsigned int)(key->modif >> 32), (unsigned int)key->modif );
+-        if (key->class)
+-        {
+-            fprintf( f, "#class=\"" );
+-            dump_strW( key->class, key->classlen, f, "\"\"" );
+-            fprintf( f, "\"\n" );
+-        }
+-        if (key->flags & KEY_SYMLINK) fputs( "#link\n", f );
++        dump_key_info( key->modif, key->class, key->classlen, key->flags, f );
+         for (i = 0; i <= key->last_value; i++) dump_value( &key->values[i], f );
+     }
+     for (i = 0; i <= key->last_subkey; i++) save_subkeys( key->subkeys[i], base, f );
+@@ -415,6 +471,7 @@ static bool key_init( struct object *obj, const void *init_data )
+     key->nb_values   = 0;
+     key->last_value  = -1;
+     key->values      = NULL;
++    key->saved       = NULL;
+     key->modif       = data->modif;
+     list_init( &key->notify_list );
+ 
+@@ -704,6 +761,14 @@ static int key_close_handle( struct object *obj, struct process *process, obj_ha
+     return 1;  /* ok to close */
+ }
+ 
++/* free the copy of a key once it can no longer be in use by the save thread */
++static void free_saved_key( struct saved_key *saved )
++{
++    if (!saved) return;
++    saved->next = saved_free_list;
++    saved_free_list = saved;
++}
++
+ static void key_destroy( struct object *obj )
+ {
+     int i;
+@@ -724,6 +789,7 @@ static void key_destroy( struct object *obj )
+         release_object( key->subkeys[i] );
+     }
+     free( key->subkeys );
++    free_saved_key( key->saved );
+     /* unconditionally notify everything waiting on this key */
+     while ((ptr = list_head( &key->notify_list )))
+     {
+@@ -732,17 +798,6 @@ static void key_destroy( struct object *obj )
+     }
+ }
+ 
+-/* mark a key and all its subkeys as clean (not modified) */
+-static void make_clean( struct key *key )
+-{
+-    int i;
+-
+-    if (key->flags & KEY_VOLATILE) return;
+-    if (!(key->flags & KEY_DIRTY)) return;
+-    key->flags &= ~KEY_DIRTY;
+-    for (i = 0; i <= key->last_subkey; i++) make_clean( key->subkeys[i] );
+-}
+-
+ /* go through all the notifications and send them if necessary */
+ static void check_notify( struct key *key, unsigned int change, int not_subtree )
+ {
+@@ -1752,6 +1807,7 @@ static void load_registry( struct key *key, obj_handle_t handle )
+ /* load one of the initial registry files */
+ static int load_init_registry_from_file( const char *filename, struct key *key )
+ {
++    struct save_branch_info *info;
+     FILE *f;
+ 
+     if ((f = fopen( filename, "r" )))
+@@ -1767,8 +1823,11 @@ static int load_init_registry_from_file( const char *filename, struct key *key )
+ 
+     assert( save_branch_count < MAX_SAVE_BRANCH_INFO );
+ 
+-    save_branch_info[save_branch_count].filename = filename;
+-    save_branch_info[save_branch_count++].key = (struct key *)grab_object( key );
++    info = &save_branch_info[save_branch_count++];
++    info->filename = filename;
++    info->key = (struct key *)grab_object( key );
++    if (!(info->path = default_get_full_name( &key->obj, ~0u, &info->pathlen )))
++        fatal_error( "out of memory\n" );
+     make_object_permanent( &key->obj );
+     return (f != NULL);
+ }
+@@ -1945,6 +2004,9 @@ void init_registry(void)
+     release_object( hklm );
+     release_object( hkcu );
+ 
++    /* copy all the keys now, so that periodic saves only need to copy the modified ones */
++    update_saved_branches();
++
+     /* start the periodic save timer */
+     set_periodic_save_timer();
+ 
+@@ -1967,13 +2029,9 @@ void init_registry(void)
+     if (fchdir( server_dir_fd ) == -1) fatal_error( "chdir to server dir: %s\n", strerror( errno ));
+ }
+ 
+-/* save a registry branch to a file */
+-static void save_all_subkeys( struct key *key, FILE *f )
++/* dump the prefix architecture */
++static void dump_arch( FILE *f )
+ {
+-    fprintf( f, "WINE REGISTRY Version 2\n" );
+-    fprintf( f, ";; All keys relative to " );
+-    dump_path( key, NULL, f );
+-    fprintf( f, "\n" );
+     switch (prefix_type)
+     {
+     case PREFIX_32BIT:
+@@ -1985,6 +2043,16 @@ static void save_all_subkeys( struct key *key, FILE *f )
+     default:
+         break;
+     }
++}
++
++/* save a registry branch to a file */
++static void save_all_subkeys( struct key *key, FILE *f )
++{
++    fprintf( f, "WINE REGISTRY Version 2\n" );
++    fprintf( f, ";; All keys relative to " );
++    dump_path( key, NULL, f );
++    fprintf( f, "\n" );
++    dump_arch( f );
+     save_subkeys( key, key, f );
+ }
+ 
+@@ -2013,31 +2081,26 @@ static void save_registry( struct key *key, obj_handle_t handle )
+     }
+ }
+ 
+-/* save a registry branch to a file */
+-static int save_branch( struct key *key, const char *filename )
++/* open the file to save a registry branch to; can be called from the save thread */
++static FILE *open_branch_file( const char *filename, char *tmp, size_t size )
+ {
+     struct stat st;
+-    char tmp[32];
+-    int fd, count = 0, ret = 0;
++    int fd, count = 0;
+     FILE *f;
+ 
+-    if (!(key->flags & KEY_DIRTY))
+-    {
+-        if (debug_level > 1) dump_operation( key, NULL, "Not saving clean" );
+-        return 1;
+-    }
+     tmp[0] = 0;
+ 
+     /* test the file type */
+ 
+-    if ((fd = open( filename, O_WRONLY )) != -1)
++    if ((fd = openat( config_dir_fd, filename, O_WRONLY )) != -1)
+     {
+         /* if file is not a regular file or has multiple links or is accessed
+          * via symbolic links, write directly into it; otherwise use a temp file */
+-        if (!lstat( filename, &st ) && (!S_ISREG(st.st_mode) || st.st_nlink > 1))
++        if (!fstatat( config_dir_fd, filename, &st, AT_SYMLINK_NOFOLLOW ) &&
++            (!S_ISREG(st.st_mode) || st.st_nlink > 1))
+         {
+             ftruncate( fd, 0 );
+-            goto save;
++            goto done;
+         }
+         close( fd );
+     }
+@@ -2046,53 +2109,285 @@ static int save_branch( struct key *key, const char *filename )
+ 
+     for (;;)
+     {
+-        snprintf( tmp, sizeof(tmp), "reg%lx%04x.tmp", (long) getpid(), count++ );
+-        if ((fd = open( tmp, O_CREAT | O_EXCL | O_WRONLY, 0666 )) != -1) break;
+-        if (errno != EEXIST) goto done;
+-        close( fd );
++        snprintf( tmp, size, "reg%lx%04x.tmp", (long) getpid(), count++ );
++        if ((fd = openat( config_dir_fd, tmp, O_CREAT | O_EXCL | O_WRONLY, 0666 )) != -1) break;
++        if (errno != EEXIST) return NULL;
+     }
+ 
+-    /* now save to it */
+-
+- save:
++done:
+     if (!(f = fdopen( fd, "w" )))
+     {
+-        if (tmp[0]) unlink( tmp );
++        if (tmp[0]) unlinkat( config_dir_fd, tmp, 0 );
+         close( fd );
+-        goto done;
+     }
++    return f;
++}
+ 
+-    if (debug_level > 1)
++/* finish saving a registry branch; can be called from the save thread */
++static bool close_branch_file( FILE *f, const char *filename, const char *tmp )
++{
++    bool ret = !fclose( f );
++
++    if (tmp[0])
+     {
+-        fprintf( stderr, "%s: ", filename );
+-        dump_operation( key, NULL, "saving" );
++        /* if successfully written, rename to final name */
++        if (ret) ret = !renameat( config_dir_fd, tmp, config_dir_fd, filename );
++        if (!ret) unlinkat( config_dir_fd, tmp, 0 );
+     }
++    return ret;
++}
+ 
+-    save_all_subkeys( key, f );
+-    ret = !fclose(f);
++/* create a copy of a key; the copies of the subkeys must be up to date */
++static struct saved_key *create_saved_key( const struct key *key )
++{
++    struct saved_key *saved;
++    struct key_value *values;
++    size_t size, values_offset;
++    char *ptr;
++    int i;
+ 
+-    if (tmp[0])
++    /* all the strings are kept aligned to WCHAR size */
++    size = offsetof( struct saved_key, subkeys[key->last_subkey + 1] );
++    values_offset = size = (size + 7) & ~(size_t)7;
++    size += (key->last_value + 1) * sizeof(*values);
++    size += key->obj.name->len + key->classlen;
++    for (i = 0; i <= key->last_value; i++)
++        size += key->values[i].namelen + (((size_t)key->values[i].len + 1) & ~(size_t)1);
++
++    if (!(saved = malloc( max( size, sizeof(*saved) )))) return NULL;
++    values = (struct key_value *)((char *)saved + values_offset);
++    ptr = (char *)(values + key->last_value + 1);
++
++    saved->next       = NULL;
++    saved->modif      = key->modif;
++    saved->flags      = key->flags;
++    saved->implicit   = is_key_implicit( key );
++    saved->namelen    = key->obj.name->len;
++    saved->name       = (WCHAR *)ptr;
++    ptr = mem_append( ptr, key->obj.name->name, key->obj.name->len );
++    saved->classlen   = key->classlen;
++    saved->class      = key->class ? (WCHAR *)ptr : NULL;
++    ptr = mem_append( ptr, key->class, key->classlen );
++    saved->nb_values  = key->last_value + 1;
++    saved->values     = values;
++    for (i = 0; i <= key->last_value; i++)
+     {
+-        /* if successfully written, rename to final name */
+-        if (ret) ret = !rename( tmp, filename );
+-        if (!ret) unlink( tmp );
++        values[i] = key->values[i];
++        values[i].name = (WCHAR *)ptr;
++        ptr = mem_append( ptr, key->values[i].name, key->values[i].namelen );
++        values[i].data = ptr;
++        mem_append( ptr, key->values[i].data, key->values[i].len );
++        ptr += ((size_t)key->values[i].len + 1) & ~(size_t)1;
+     }
++    saved->nb_subkeys = 0;
++    for (i = 0; i <= key->last_subkey; i++)
++    {
++        if (key->subkeys[i]->flags & KEY_VOLATILE) continue;
++        saved->subkeys[saved->nb_subkeys++] = key->subkeys[i]->saved;
++    }
++    return saved;
++}
+ 
+-done:
+-    if (ret) make_clean( key );
+-    return ret;
++/* update the copies of all the modified keys, and mark them as clean */
++static bool update_saved_key( struct key *key )
++{
++    struct saved_key *saved;
++    int i;
++
++    if (key->flags & KEY_VOLATILE) return true;
++    if (!(key->flags & KEY_DIRTY)) return true;
++
++    /* on failure, the parents have to remain dirty */
++    for (i = 0; i <= key->last_subkey; i++)
++        if (!update_saved_key( key->subkeys[i] )) return false;
++    if (!(saved = create_saved_key( key ))) return false;
++
++    free_saved_key( key->saved );
++    key->saved = saved;
++    key->flags &= ~KEY_DIRTY;
++    return true;
+ }
+ 
+-/* periodic saving of the registry */
+-static void periodic_save( void *arg )
++/* update the key copies for all the branches; must not be called while the save thread is running */
++static bool update_saved_branches(void)
+ {
++    struct saved_key *saved;
+     int i;
+ 
+-    if (fchdir( config_dir_fd ) == -1) return;
+-    save_timeout_user = NULL;
+     for (i = 0; i < save_branch_count; i++)
+-        save_branch( save_branch_info[i].key, save_branch_info[i].filename );
+-    if (fchdir( server_dir_fd ) == -1) fatal_error( "chdir to server dir: %s\n", strerror( errno ));
++    {
++        if (!(save_branch_info[i].key->flags & KEY_DIRTY)) continue;
++        save_branch_info[i].unsaved = true;
++        if (!update_saved_key( save_branch_info[i].key )) return false;
++    }
++
++    /* the old copies are no longer referenced once all the parents have been updated */
++    while ((saved = saved_free_list))
++    {
++        saved_free_list = saved->next;
++        free( saved );
++    }
++    return true;
++}
++
++/* dump the path of a saved key, relative to the branch */
++static void dump_saved_path( const struct saved_path *path, FILE *f )
++{
++    if (path->parent->parent)
++    {
++        dump_saved_path( path->parent, f );
++        fprintf( f, "\\\\" );
++    }
++    dump_strW( path->key->name, path->key->namelen, f, "[]" );
++}
++
++/* same as save_subkeys, but using the key copies */
++static void write_saved_subkeys( const struct saved_key *key, const struct saved_path *parent, FILE *f )
++{
++    const struct saved_path path = { .parent = parent, .key = key };
++    int i;
++
++    if (!key->implicit)
++    {
++        fprintf( f, "\n[" );
++        if (parent) dump_saved_path( &path, f );
++        dump_key_info( key->modif, key->class, key->classlen, key->flags, f );
++        for (i = 0; i < key->nb_values; i++) dump_value( &key->values[i], f );
++    }
++    for (i = 0; i < key->nb_subkeys; i++) write_saved_subkeys( key->subkeys[i], &path, f );
++}
++
++/* same as save_all_subkeys, but using the key copies */
++static void write_saved_branch( const struct save_branch_info *info, const struct saved_key *key, FILE *f )
++{
++    fprintf( f, "WINE REGISTRY Version 2\n" );
++    fprintf( f, ";; All keys relative to " );
++    dump_strW( info->path + 1, info->pathlen - sizeof(WCHAR), f, "[]" );  /* skip leading backslash */
++    fprintf( f, "\n" );
++    dump_arch( f );
++    write_saved_subkeys( key, NULL, f );
++}
++
++/* Save the registry branches from the key copies.
++ *
++ * This runs concurrently with the main thread, so it must not access any of the server objects
++ * or helpers that depend on the current request, or change process-wide state like the cwd. */
++static void write_saved_branches(void)
++{
++    int i;
++
++    for (i = 0; i < save_branch_count; i++)
++    {
++        struct save_branch_info *info = &save_branch_info[i];
++        char tmp[32];
++        FILE *f;
++
++        if (!info->saving) continue;
++        if (!(f = open_branch_file( info->filename, tmp, sizeof(tmp) ))) continue;
++        write_saved_branch( info, info->saving, f );
++        info->success = close_branch_file( f, info->filename, tmp );
++    }
++}
++
++static void *save_thread( void *arg )
++{
++    struct sched_param param;
++    int policy;
++
++    /* don't compete with the clients if the server is using a realtime priority */
++    if (!pthread_getschedparam( pthread_self(), &policy, &param ) && param.sched_priority)
++    {
++        param.sched_priority = 0;
++        pthread_setschedparam( pthread_self(), SCHED_OTHER, &param );
++    }
++
++    write_saved_branches();
++    __atomic_store_n( &save_thread_done, 1, __ATOMIC_RELEASE );
++    return NULL;
++}
++
++/* retrieve the results of a save */
++static void finish_save(void)
++{
++    int i;
++
++    for (i = 0; i < save_branch_count; i++)
++    {
++        /* try again on the next save if it failed */
++        if (save_branch_info[i].saving && save_branch_info[i].success) save_branch_info[i].unsaved = false;
++        save_branch_info[i].saving = NULL;
++    }
++}
++
++/* wait for the save thread to finish */
++static void join_save_thread(void)
++{
++    if (!save_thread_running) return;
++    pthread_join( save_thread_id, NULL );
++    save_thread_running = false;
++    finish_save();
++}
++
++/* start saving the modified registry branches in a separate thread */
++static void start_save_thread(void)
++{
++    pthread_attr_t attr;
++    sigset_t sigset, old_sigset;
++    int i, count = 0;
++
++    if (save_thread_running)
++    {
++        /* if it is still busy, try again on the next save */
++        if (!__atomic_load_n( &save_thread_done, __ATOMIC_ACQUIRE )) return;
++        join_save_thread();
++    }
++
++    if (!update_saved_branches()) return;  /* keys are still dirty, try again on the next save */
++
++    for (i = 0; i < save_branch_count; i++)
++    {
++        struct save_branch_info *info = &save_branch_info[i];
++
++        if (!info->unsaved)
++        {
++            if (debug_level > 1) dump_operation( info->key, NULL, "Not saving clean" );
++            continue;
++        }
++        if (debug_level > 1)
++        {
++            fprintf( stderr, "%s: ", info->filename );
++            dump_operation( info->key, NULL, "saving" );
++        }
++        info->saving  = info->key->saved;
++        info->success = false;
++        count++;
++    }
++    if (!count) return;
++
++    /* signals have to be handled by the main thread */
++    sigfillset( &sigset );
++    pthread_sigmask( SIG_SETMASK, &sigset, &old_sigset );
++
++    save_thread_done = 0;
++    pthread_attr_init( &attr );
++    pthread_attr_setstacksize( &attr, 8 * 1024 * 1024 );  /* saving is recursive */
++    save_thread_running = !pthread_create( &save_thread_id, &attr, save_thread, NULL );
++    pthread_attr_destroy( &attr );
++
++    pthread_sigmask( SIG_SETMASK, &old_sigset, NULL );
++
++    if (!save_thread_running)  /* save from the main thread instead */
++    {
++        write_saved_branches();
++        finish_save();
++    }
++}
++
++/* periodic saving of the registry */
++static void periodic_save( void *arg )
++{
++    save_timeout_user = NULL;
++    start_save_thread();
+     set_periodic_save_timer();
+ }
+ 
+@@ -2103,22 +2398,45 @@ static void set_periodic_save_timer(void)
+     save_timeout_user = add_timeout_user( save_period, periodic_save, NULL );
+ }
+ 
+-/* save the modified registry branches to disk */
++/* save a registry branch to a file, without using the key copies */
++static bool save_branch( const struct save_branch_info *info )
++{
++    char tmp[32];
++    FILE *f;
++
++    if (!info->unsaved && !(info->key->flags & KEY_DIRTY))
++    {
++        if (debug_level > 1) dump_operation( info->key, NULL, "Not saving clean" );
++        return true;
++    }
++
++    if (!(f = open_branch_file( info->filename, tmp, sizeof(tmp) ))) return false;
++
++    if (debug_level > 1)
++    {
++        fprintf( stderr, "%s: ", info->filename );
++        dump_operation( info->key, NULL, "saving" );
++    }
++
++    save_all_subkeys( info->key, f );
++    return close_branch_file( f, info->filename, tmp );
++}
++
++/* save the modified registry branches to disk, before exiting */
+ void flush_registry(void)
+ {
+     int i;
+ 
+-    if (fchdir( config_dir_fd ) == -1) return;
++    join_save_thread();
+     for (i = 0; i < save_branch_count; i++)
+     {
+-        if (!save_branch( save_branch_info[i].key, save_branch_info[i].filename ))
++        if (!save_branch( &save_branch_info[i] ))
+         {
+             fprintf( stderr, "wineserver: could not save registry branch to %s",
+                      save_branch_info[i].filename );
+             perror( " " );
+         }
+     }
+-    if (fchdir( server_dir_fd ) == -1) fatal_error( "chdir to server dir: %s\n", strerror( errno ));
+ }
+ 
+ 

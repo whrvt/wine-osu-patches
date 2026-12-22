@@ -1,0 +1,80 @@
+From b05dfa5d2b2fa0ffd92de5d89b08f7b43a8dde4d Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sun, 13 Dec 2026 21:29:33 +0100
+Subject: [PATCH] ntdll: Swap r15 and align position in the syscall frame.
+
+Prevents iretq syscall return from modifying a meaningful syscall frame while pushing
+eflags. Ultimately, rip could be moved to the beginning of the frame, avoiding the problem.
+
+(rebase note: on top of !11808, whose unix call prolog addresses the frame
+through %rax. Also points the r15 CFI rule after the switch to %rbp at the
+new 0xb8 slot (rbp+0x20); the MR left it at the old 0x68 slot.)
+---
+ dlls/ntdll/unix/signal_x86_64.c | 16 ++++++++--------
+ 1 file changed, 8 insertions(+), 8 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 46abee3a3a4..6e55a9c2e8d 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -442,7 +442,7 @@ struct syscall_frame
+     ULONG64               r12;           /* 0050 */
+     ULONG64               r13;           /* 0058 */
+     ULONG64               r14;           /* 0060 */
+-    ULONG64               r15;           /* 0068 */
++    DWORD                 align[2];      /* 0068 */
+     ULONG64               rip;           /* 0070 */
+     ULONG64               cs;            /* 0078 */
+     ULONG64               eflags;        /* 0080 */
+@@ -453,7 +453,7 @@ struct syscall_frame
+     void                 *syscall_cfa;   /* 00a8 */
+     DWORD                 syscall_id;    /* 00b0 */
+     DWORD                 restore_flags; /* 00b4 */
+-    DWORD                 align[2];      /* 00b8 */
++    ULONG64               r15;           /* 00b8 */
+     XSAVE_FORMAT          xsave;         /* 00c0 */
+     DECLSPEC_ALIGN(64) XSAVE_AREA_HEADER xstate;    /* 02c0 */
+ };
+@@ -3083,8 +3083,8 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI_REG_IS_AT2(r13, rcx, 0xd8, 0x00)
+                    "movq %r14,0x60(%rcx)\n\t"
+                    __ASM_CFI_REG_IS_AT2(r14, rcx, 0xe0, 0x00)
+-                   "movq %r15,0x68(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r15, rcx, 0xe8, 0x00)
++                   "movq %r15,0xb8(%rcx)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r15, rcx, 0xb8, 0x01)
+                    "movw %cs,0x78(%rcx)\n\t"
+                    "movw %ss,0x90(%rcx)\n\t"
+                    "movq %rbp,0x98(%rcx)\n\t"
+@@ -3136,7 +3136,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    __ASM_CFI_REG_IS_AT2(r12, rbp, 0xb8, 0x7f)
+                    __ASM_CFI_REG_IS_AT1(r13, rbp, 0x40)
+                    __ASM_CFI_REG_IS_AT1(r14, rbp, 0x48)
+-                   __ASM_CFI_REG_IS_AT1(r15, rbp, 0x50)
++                   __ASM_CFI_REG_IS_AT1(r15, rbp, 0x20)
+                    __ASM_CFI_REG_IS_AT1(rbp, rbp, 0x00)
+                    "leaq 0x30(%rsp),%r15\n\t"      /* 5th argument */
+                    "movq %gs:0x30,%r13\n\t"        /* teb */
+@@ -3286,7 +3286,7 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher,
+                    "jmp 4f\n"
+                    "3:\tfxrstor64 0xc0(%rcx)\n"
+                    "4:\tmovq 0x98(%rcx),%rbp\n\t"
+-                   "movq 0x68(%rcx),%r15\n\t"
++                   "movq 0xb8(%rcx),%r15\n\t"
+                    "movq 0x60(%rcx),%r14\n\t"
+                    "movq 0x58(%rcx),%r13\n\t"
+                    "movq 0x50(%rcx),%r12\n\t"
+@@ -3442,8 +3442,8 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI_REG_IS_AT2(r13, rax, 0xd8, 0x00)
+                    "movq %r14,0x60(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT2(r14, rax, 0xe0, 0x00)
+-                   "movq %r15,0x68(%rax)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r15, rax, 0xe8, 0x00)
++                   "movq %r15,0xb8(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r15, rax, 0xb8, 0x01)
+                    "movq %rbp,0x98(%rax)\n\t"
+                    __ASM_CFI_REG_IS_AT2(rbp, rax, 0x98, 0x01)
+                    __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_fpu_store") ":\n\t"
+-- 
+GitLab
+

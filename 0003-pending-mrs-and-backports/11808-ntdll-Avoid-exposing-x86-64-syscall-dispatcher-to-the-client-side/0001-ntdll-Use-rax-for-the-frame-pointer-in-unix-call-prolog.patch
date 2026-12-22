@@ -1,0 +1,144 @@
+From 132edd460b9141c46ee96cdfbf54ad23186706f2 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Sat, 21 Nov 2026 20:11:48 +0100
+Subject: [PATCH] ntdll: Use rax for the frame pointer in unix call prolog.
+
+And set r10 on the kernel stack.
+---
+ dlls/ntdll/unix/dwarf.h         |  1 +
+ dlls/ntdll/unix/signal_x86_64.c | 74 ++++++++++++++++-----------------
+ 2 files changed, 38 insertions(+), 37 deletions(-)
+
+diff --git a/dlls/ntdll/unix/dwarf.h b/dlls/ntdll/unix/dwarf.h
+index eafb23257d5..5a08c9abf87 100644
+--- a/dlls/ntdll/unix/dwarf.h
++++ b/dlls/ntdll/unix/dwarf.h
+@@ -1033,6 +1033,7 @@ static void apply_frame_state( CONTEXT *context, struct frame_state *state,
+ 
+ #elif defined(__x86_64__)
+ 
++#define DW_OP_rax DW_OP_breg0
+ #define DW_OP_rcx DW_OP_breg2
+ #define DW_OP_rbp DW_OP_breg6
+ #define DW_OP_rsp DW_OP_breg7
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index a5a6e54a41d..6b8a3547c33 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -2140,14 +2140,15 @@ static BOOL handle_syscall_trap( struct thread_data *data, ucontext_t *sigcontex
+     {
+         extern const void *__wine_syscall_dispatcher_prolog_end_ptr;
+ 
++        RCX_sig( sigcontext ) = (ULONG64)frame;
+         RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher_prolog_end_ptr;
+     }
+     else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
+     {
+         extern const void *__wine_unix_call_dispatcher_prolog_end_ptr;
+ 
++        RAX_sig( sigcontext ) = (ULONG64)frame;
+         RIP_sig( sigcontext ) = (ULONG64)__wine_unix_call_dispatcher_prolog_end_ptr;
+-        R10_sig( sigcontext ) = RCX_sig( sigcontext );
+         fixup_frame_fpu_state( frame, sigcontext );
+     }
+     else if (siginfo->si_code == 4 /* TRAP_HWBKPT */ &&
+@@ -2167,7 +2168,6 @@ static BOOL handle_syscall_trap( struct thread_data *data, ucontext_t *sigcontex
+     frame->restore_flags = CONTEXT_CONTROL;
+     if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+ 
+-    RCX_sig( sigcontext ) = (ULONG64)frame;
+     RSP_sig( sigcontext ) += sizeof(ULONG64);
+     EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
+     leave_handler( data, sigcontext );
+@@ -3373,46 +3373,45 @@ __ASM_GLOBAL_FUNC( __wine_syscall_dispatcher_instrumentation,
+  *           __wine_unix_call_dispatcher
+  */
+ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+-                   "movq %rcx,%r10\n\t"
+                    __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_gs_load") ":\n\t"
+-                   "movq %gs:0x378,%rcx\n\t"       /* thread_data->syscall_frame */
+-                   "popq 0x70(%rcx)\n\t"           /* frame->rip */
++                   "movq %gs:0x378,%rax\n\t"       /* thread_data->syscall_frame */
++                   "popq 0x70(%rax)\n\t"           /* frame->rip */
+                    __ASM_CFI(".cfi_adjust_cfa_offset -8\n\t")
+-                   __ASM_CFI_REG_IS_AT2(rip, rcx, 0xf0,0x00)
+-                   "movl $0x20000,0xb4(%rcx)\n\t"  /* frame->restore_flags <- RESTORE_FLAGS_INCOMPLETE_FRAME_CONTEXT */
++                   __ASM_CFI_REG_IS_AT2(rip, rax, 0xf0,0x00)
++                   "movl $0x20000,0xb4(%rax)\n\t"  /* frame->restore_flags <- RESTORE_FLAGS_INCOMPLETE_FRAME_CONTEXT */
+                    __ASM_LOCAL_LABEL("__wine_unix_call_dispatcher_prolog_end") ":\n\t"
+-                   "movq %rbx,0x08(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT1(rbx, rcx, 0x08)
+-                   "movq %rsi,0x20(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT1(rsi, rcx, 0x20)
+-                   "movq %rdi,0x28(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT1(rdi, rcx, 0x28)
+-                   "movq %r12,0x50(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r12, rcx, 0xd0, 0x00)
+-                   "movq %r13,0x58(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r13, rcx, 0xd8, 0x00)
+-                   "movq %r14,0x60(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r14, rcx, 0xe0, 0x00)
+-                   "movq %r15,0x68(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(r15, rcx, 0xe8, 0x00)
+-                   "movq %rsp,0x88(%rcx)\n\t"
+-                   __ASM_CFI_CFA_IS_AT2(rcx, 0x88, 0x01)
+-                   "movq %rbp,0x98(%rcx)\n\t"
+-                   __ASM_CFI_REG_IS_AT2(rbp, rcx, 0x98, 0x01)
++                   "movq %rbx,0x08(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT1(rbx, rax, 0x08)
++                   "movq %rsi,0x20(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT1(rsi, rax, 0x20)
++                   "movq %rdi,0x28(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT1(rdi, rax, 0x28)
++                   "movq %r12,0x50(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r12, rax, 0xd0, 0x00)
++                   "movq %r13,0x58(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r13, rax, 0xd8, 0x00)
++                   "movq %r14,0x60(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r14, rax, 0xe0, 0x00)
++                   "movq %r15,0x68(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(r15, rax, 0xe8, 0x00)
++                   "movq %rsp,0x88(%rax)\n\t"
++                   __ASM_CFI_CFA_IS_AT2(rax, 0x88, 0x01)
++                   "movq %rbp,0x98(%rax)\n\t"
++                   __ASM_CFI_REG_IS_AT2(rbp, rax, 0x98, 0x01)
+                    "movq %gs:0x30,%r13\n\t"
+-                   "stmxcsr 0xd8(%rcx)\n\t"        /* frame->xsave.MxCsr */
+-                   "movdqa %xmm6,0x1c0(%rcx)\n\t"
+-                   "movdqa %xmm7,0x1d0(%rcx)\n\t"
+-                   "movdqa %xmm8,0x1e0(%rcx)\n\t"
+-                   "movdqa %xmm9,0x1f0(%rcx)\n\t"
+-                   "movdqa %xmm10,0x200(%rcx)\n\t"
+-                   "movdqa %xmm11,0x210(%rcx)\n\t"
+-                   "movdqa %xmm12,0x220(%rcx)\n\t"
+-                   "movdqa %xmm13,0x230(%rcx)\n\t"
+-                   "movdqa %xmm14,0x240(%rcx)\n\t"
+-                   "movdqa %xmm15,0x250(%rcx)\n\t"
++                   "stmxcsr 0xd8(%rax)\n\t"        /* frame->xsave.MxCsr */
++                   "movdqa %xmm6,0x1c0(%rax)\n\t"
++                   "movdqa %xmm7,0x1d0(%rax)\n\t"
++                   "movdqa %xmm8,0x1e0(%rax)\n\t"
++                   "movdqa %xmm9,0x1f0(%rax)\n\t"
++                   "movdqa %xmm10,0x200(%rax)\n\t"
++                   "movdqa %xmm11,0x210(%rax)\n\t"
++                   "movdqa %xmm12,0x220(%rax)\n\t"
++                   "movdqa %xmm13,0x230(%rax)\n\t"
++                   "movdqa %xmm14,0x240(%rax)\n\t"
++                   "movdqa %xmm15,0x250(%rax)\n\t"
+                    /* switch to kernel stack */
+-                   "movq %rcx,%rsp\n\t"
++                   "movq %rax,%rsp\n\t"
+                    /* we're now on the kernel stack, stitch unwind info with previous frame */
+                    __ASM_CFI(".cfi_remember_state\n\t")
+                    __ASM_CFI_CFA_IS_AT2(rsp, 0xa8, 0x01) /* frame->syscall_cfa */
+@@ -3425,6 +3424,7 @@ __ASM_GLOBAL_FUNC( __wine_unix_call_dispatcher,
+                    __ASM_CFI(".cfi_offset %r15,-0x38\n\t")
+                    __ASM_CFI(".cfi_undefined %rdi\n\t")
+                    __ASM_CFI(".cfi_undefined %rsi\n\t")
++                   "movq %rcx,%r10\n\t"
+ #ifdef __linux__
+                    "movb $0,0x340(%r13)\n\t"       /* amd64_thread_data()->syscall_dispatch */
+                    "movq 0x320(%r13),%rsi\n\t"     /* amd64_thread_data()->pthread_teb */
+-- 
+GitLab
+

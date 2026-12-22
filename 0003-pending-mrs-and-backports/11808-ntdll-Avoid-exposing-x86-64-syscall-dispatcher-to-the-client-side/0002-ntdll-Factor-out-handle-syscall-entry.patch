@@ -1,0 +1,168 @@
+From a34f5bb3aff37d859dd5a60a986c98b1c77dbce4 Mon Sep 17 00:00:00 2001
+From: Jacek Caban <jacek@codeweavers.com>
+Date: Mon, 31 Aug 2026 15:23:38 +0200
+Subject: [PATCH] ntdll: Factor out handle_syscall_entry.
+
+---
+ dlls/ntdll/unix/signal_x86_64.c | 117 +++++++++++++++++---------------
+ 1 file changed, 63 insertions(+), 54 deletions(-)
+
+diff --git a/dlls/ntdll/unix/signal_x86_64.c b/dlls/ntdll/unix/signal_x86_64.c
+index 6b8a3547c33..daa79dfb498 100644
+--- a/dlls/ntdll/unix/signal_x86_64.c
++++ b/dlls/ntdll/unix/signal_x86_64.c
+@@ -1851,6 +1851,53 @@ static inline DWORD is_privileged_instr( CONTEXT *context )
+ }
+ 
+ 
++/***********************************************************************
++ *           handle_syscall_entry
++ *
++ * Ensure that the context is in a consistent state if the thread is in a syscall transition.
++ */
++static BOOL handle_syscall_entry( struct thread_data *data, ucontext_t *sigcontext )
++{
++    struct syscall_frame *frame = get_syscall_frame( data );
++
++    extern const ULONG_PTR __wine_syscall_dispatcher_prolog_end_ptr;
++    extern const ULONG_PTR __wine_unix_call_dispatcher_prolog_end_ptr;
++
++    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher_instrumentation)
++        RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher;
++
++    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher)
++    {
++        RCX_sig( sigcontext ) = (ULONG64)frame;
++        RIP_sig( sigcontext ) = __wine_syscall_dispatcher_prolog_end_ptr;
++        frame->restore_flags = 0;
++        if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
++    }
++    else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
++    {
++        RAX_sig( sigcontext ) = (ULONG64)frame;
++        RIP_sig( sigcontext ) = __wine_unix_call_dispatcher_prolog_end_ptr;
++        frame->restore_flags = 0;
++        fixup_frame_fpu_state( frame, sigcontext );
++    }
++    else return FALSE;
++
++    frame->eflags = EFL_sig( sigcontext );
++    if (EFL_sig( sigcontext ) & 0x100)
++    {
++        TRACE_(seh)( "ignoring trap in syscall rip=%p eflags=%08x\n",
++                     (void *)RIP_sig(sigcontext), (ULONG)EFL_sig(sigcontext) );
++        EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
++        frame->restore_flags |= CONTEXT_CONTROL;
++    }
++
++    frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
++
++    RSP_sig( sigcontext ) += sizeof(ULONG64);
++    return TRUE;
++}
++
++
+ /***********************************************************************
+  *           handle_syscall_opcode
+  *
+@@ -1858,7 +1905,7 @@ static inline DWORD is_privileged_instr( CONTEXT *context )
+  */
+ static void handle_syscall_opcode( ucontext_t *sigcontext, struct thread_data *data )
+ {
+-    extern const void *__wine_syscall_dispatcher_prolog_end_ptr;
++    extern const ULONG_PTR __wine_syscall_dispatcher_prolog_end_ptr;
+     struct syscall_frame *frame = get_syscall_frame( data );
+ 
+     TRACE_(seh)( "rax %#lx, rip %#lx.\n", (long)RAX_sig(sigcontext), (long)RIP_sig(sigcontext) );
+@@ -1875,7 +1922,7 @@ static void handle_syscall_opcode( ucontext_t *sigcontext, struct thread_data *d
+         EFL_sig(sigcontext) &= ~0x100;  /* clear single-step flag */
+         frame->restore_flags |= CONTEXT_CONTROL;
+     }
+-    RIP_sig(sigcontext) = (ULONG64)__wine_syscall_dispatcher_prolog_end_ptr;
++    RIP_sig(sigcontext) = __wine_syscall_dispatcher_prolog_end_ptr;
+     leave_handler( data, sigcontext );
+ }
+ 
+@@ -2124,57 +2171,6 @@ static BOOL handle_syscall_fault( struct thread_data *data, ucontext_t *sigconte
+ }
+ 
+ 
+-/***********************************************************************
+- *           handle_syscall_trap
+- *
+- * Handle a trap exception during a system call.
+- */
+-static BOOL handle_syscall_trap( struct thread_data *data, ucontext_t *sigcontext, siginfo_t *siginfo )
+-{
+-    struct syscall_frame *frame = get_syscall_frame( data );
+-
+-    /* disallow single-stepping through a syscall */
+-
+-    if ((void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher
+-        || (void *)RIP_sig( sigcontext ) == __wine_syscall_dispatcher_instrumentation)
+-    {
+-        extern const void *__wine_syscall_dispatcher_prolog_end_ptr;
+-
+-        RCX_sig( sigcontext ) = (ULONG64)frame;
+-        RIP_sig( sigcontext ) = (ULONG64)__wine_syscall_dispatcher_prolog_end_ptr;
+-    }
+-    else if ((void *)RIP_sig( sigcontext ) == __wine_unix_call_dispatcher)
+-    {
+-        extern const void *__wine_unix_call_dispatcher_prolog_end_ptr;
+-
+-        RAX_sig( sigcontext ) = (ULONG64)frame;
+-        RIP_sig( sigcontext ) = (ULONG64)__wine_unix_call_dispatcher_prolog_end_ptr;
+-        fixup_frame_fpu_state( frame, sigcontext );
+-    }
+-    else if (siginfo->si_code == 4 /* TRAP_HWBKPT */ &&
+-             (is_inside_syscall( data, RSP_sig(sigcontext) ) ||
+-              is_inside_signal_stack( data, (void *)RSP_sig(sigcontext) )))
+-    {
+-        TRACE_(seh)( "ignoring HWBKPT rip=%p\n", (void *)RIP_sig(sigcontext) );
+-        return TRUE;
+-    }
+-    else return FALSE;
+-
+-    TRACE_(seh)( "ignoring trap in syscall rip=%p eflags=%08x\n",
+-                 (void *)RIP_sig(sigcontext), (ULONG)EFL_sig(sigcontext) );
+-
+-    frame->rip = *(ULONG64 *)RSP_sig( sigcontext );
+-    frame->eflags = EFL_sig(sigcontext);
+-    frame->restore_flags = CONTEXT_CONTROL;
+-    if (instrumentation_callback) frame->restore_flags |= RESTORE_FLAGS_INSTRUMENTATION;
+-
+-    RSP_sig( sigcontext ) += sizeof(ULONG64);
+-    EFL_sig( sigcontext ) &= ~0x100;  /* clear single-step flag */
+-    leave_handler( data, sigcontext );
+-    return TRUE;
+-}
+-
+-
+ /***********************************************************************
+  *           check_invalid_gsbase
+  *
+@@ -2374,7 +2370,20 @@ static void trap_handler( int signal, siginfo_t *siginfo, void *_sigcontext )
+     struct xcontext context;
+     EXCEPTION_RECORD rec = { .ExceptionAddress = (void *)RIP_sig(sigcontext) };
+ 
+-    if (handle_syscall_trap( data, sigcontext, siginfo )) return;
++    if (handle_syscall_entry( data, sigcontext ))
++    {
++        leave_handler( data, sigcontext );
++        return;
++    }
++
++    if (siginfo->si_code == 4 /* TRAP_HWBKPT */ &&
++        (is_inside_syscall( data, RSP_sig(sigcontext) ) ||
++         is_inside_signal_stack( data, (void *)RSP_sig(sigcontext) )))
++    {
++        TRACE_(seh)( "ignoring HWBKPT rip=%p\n", (void *)RIP_sig(sigcontext) );
++        leave_handler( data, sigcontext );
++        return;
++    }
+ 
+     save_context( data, &context, sigcontext );
+ 
+-- 
+GitLab
+

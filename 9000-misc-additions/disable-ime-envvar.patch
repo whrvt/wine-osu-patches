@@ -1,0 +1,28 @@
+diff --git a/dlls/win32u/imm.c b/dlls/win32u/imm.c
+index 28acfe8bc24..c5eb1303f9a 100644
+--- a/dlls/win32u/imm.c
++++ b/dlls/win32u/imm.c
+@@ -286,7 +286,8 @@ BOOL register_imm_window( HWND hwnd )
+ 
+     TRACE( "(%p)\n", hwnd );
+ 
+-    if (disable_ime || !needs_ime_window( hwnd ))
++    const char *e = getenv("WINE_DISABLE_IME");
++    if ((e && *e != '\0' && *e != '0') || disable_ime || !needs_ime_window( hwnd ))
+         return FALSE;
+ 
+     thread_data = get_imm_thread_data();
+diff --git a/dlls/winex11.drv/x11drv_main.c b/dlls/winex11.drv/x11drv_main.c
+index 8610c893621..67e5061baa1 100644
+--- a/dlls/winex11.drv/x11drv_main.c
++++ b/dlls/winex11.drv/x11drv_main.c
+@@ -712,7 +712,8 @@ NTSTATUS __wine_unix_lib_init(void)
+ 
+     x11drv_init_keyboard( gdi_display );
+     x11drv_init_mouse( gdi_display );
+-    if (use_xim) use_xim = xim_init( input_style );
++    const char *e = getenv("WINE_DISABLE_IME");
++    if (use_xim) use_xim = !(e && *e != '\0' && *e != '0') && xim_init( input_style );
+ 
+     init_icm_profile();
+     init_user_driver();

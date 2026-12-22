@@ -1,0 +1,52 @@
+From 07ee65f094f86946eb80f512436129c45c6bd190 Mon Sep 17 00:00:00 2001
+From: William Horvath <william@horvath.blog>
+Date: Thu, 6 Feb 2025 08:30:08 -0800
+Subject: [PATCH] include: Prefer builtin atomics.
+
+Clang presents as GCC 4.2.1, so it was always using the fallbacks for
+InterlockedExchange{,Pointer} on the non-PE side.
+
+The fix for the GCC __atomic_* bug linked in the comment for the __WINE_ATOMIC_*
+macros first appeared in GCC 8:
+https://github.com/gcc-mirror/gcc/commit/d8c40eff56f69877b33c697ded756d50fde90c27
+
+(rebase note: the InterlockedExchange{,Pointer} part was upstreamed in
+e3438d10618 "include: Use __atomic_exchange_n on Clang.")
+---
+ include/winnt.h | 6 +++---
+ 1 file changed, 3 insertions(+), 3 deletions(-)
+
+diff --git a/include/winnt.h b/include/winnt.h
+index dd372e01ecf..bb9a074dd0f 100644
+--- a/include/winnt.h
++++ b/include/winnt.h
+@@ -8951,7 +8951,7 @@ static FORCEINLINE LONGLONG WINAPI InterlockedXorRelease64( LONGLONG volatile *d
+ 
+ #endif  /* defined(__arm__) || defined(__aarch64__) */
+ 
+-#if defined(__x86_64__) || defined(__i386__)
++#if !defined(__clang__) && ((__GNUC__ < 8) && (defined(__x86_64__) || defined(__i386__)))
+ /* On x86, Support old GCC with either no or buggy (GCC BZ#81316) __atomic_* support */
+ #define __WINE_ATOMIC_LOAD_ACQUIRE(ptr, ret) do { C_ASSERT(sizeof(*(ptr)) <= sizeof(void *)); *(ret) = *(ptr); __asm__ __volatile__( "" ::: "memory" ); } while (0)
+ #define __WINE_ATOMIC_LOAD_RELAXED(ptr, ret) do { C_ASSERT(sizeof(*(ptr)) <= sizeof(void *)); *(ret) = *(ptr); } while (0)
+@@ -9020,7 +9020,7 @@ static FORCEINLINE LONG ReadNoFence( LONG const volatile *src )
+ static FORCEINLINE LONG64 ReadNoFence64( LONG64 const volatile *src )
+ {
+     LONG64 value;
+-#ifdef __i386__
++#if !defined(__clang__) && ((__GNUC__ < 8) && defined(__i386__))
+     __asm__ __volatile__( "fildq %1\n\tfistpq %0" : "=m" (value) : "m" (*src) : "memory", "st" );
+ #else
+     __WINE_ATOMIC_LOAD_RELAXED( src, &value );
+@@ -9045,7 +9045,7 @@ static FORCEINLINE void WriteRelease( LONG volatile *dest, LONG value )
+ 
+ static FORCEINLINE void WriteRelease64( LONG64 volatile *dest, LONG64 value )
+ {
+-#ifdef __i386__
++#if !defined(__clang__) && ((__GNUC__ < 8) && defined(__i386__))
+     __asm__ __volatile__( "fildq %1\n\tfistpq %0" : "=m" (*dest) : "m" (value) : "memory", "st" );
+ #else
+     __WINE_ATOMIC_STORE_RELEASE( dest, &value );
+-- 
+2.48.1
+
