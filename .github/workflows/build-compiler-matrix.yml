@@ -138,7 +138,7 @@ jobs:
       - name: Get build metadata
         if: steps.should_run.outputs.run == 'true'
         id: metadata
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             let ref = context.ref;
@@ -196,7 +196,7 @@ jobs:
 
       - name: Checkout repository
         if: steps.should_run.outputs.run == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
         with:
           ref: ${{ steps.metadata.outputs.ref }}
 
@@ -209,14 +209,14 @@ jobs:
 
       - name: Import GPG Key
         if: steps.should_run.outputs.run == 'true'
-        uses: crazy-max/ghaction-import-gpg@cb9bde2e2525e640591a934b1fd28eef1dcaf5e5
+        uses: crazy-max/ghaction-import-gpg@a5df6135843fedd691afbe38f541d68ee155b7fb # v7.1.0
         with:
           gpg_private_key: ${{ secrets.GPG_PRIV }}
           passphrase: ${{ secrets.GPG_PASS }}
 
       - name: Prepare compiler-specific ccache
         if: steps.should_run.outputs.run == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: ${{ env.CCACHE_DIR }}
           key: arch-ccache-${{ matrix.compiler_config.pkg_suffix }}-${{ github.workflow }}-${{ github.run_id }}
@@ -225,7 +225,7 @@ jobs:
 
       - name: Restore main package cache
         if: steps.should_run.outputs.run == 'true'
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v6
         with:
           path: ${{ env.PACKAGE_CACHE }}
           key: arch-deps-${{ runner.arch }}-${{ hashFiles('.github/workflows/*.yml') }}
@@ -256,6 +256,26 @@ jobs:
           echo -e 'NINJAFLAGS="-j$(nproc)"' >> /etc/makepkg.conf
           sed -i 's|!ccache|ccache|g' /etc/makepkg.conf
 
+          # gitlab.gnome.org rejects IPv4 connections from some places with HTTP 406, and the runners don't have IPv6, so use the official mirrors
+          git config --file /etc/makepkg.d/gitconfig url.https://github.com/GNOME/.insteadOf https://gitlab.gnome.org/GNOME/
+
+          # the AUR resets connections when many packages are cloned at once, and paru gives up if a single clone fails
+          cat > /usr/local/bin/git-retry << 'EOF'
+          #!/bin/bash
+          case "$1" in clone|fetch) ;; *) exec git "$@" ;; esac
+          max=8 delay=5
+          for ((i = 1; ; i++)); do
+            git "$@" && exit 0
+            ret=$?
+            ((i >= max)) && exit "$ret"
+            wait=$((delay + RANDOM % 10))
+            echo "git-retry: attempt $i/$max failed, retrying in ${wait}s" >&2
+            sleep "$wait"
+            delay=$((delay * 2 > 60 ? 60 : delay * 2))
+          done
+          EOF
+          chmod 755 /usr/local/bin/git-retry
+
       - name: Update package repositories
         if: steps.should_run.outputs.run == 'true'
         run: pacman -Syu --noconfirm
@@ -267,7 +287,7 @@ jobs:
           if ! paru --version 1>/dev/null; then
             cd ${{ env.PARU_CACHE }}/clone
             if [ ! -d "paru" ]; then
-              git clone https://aur.archlinux.org/paru.git
+              /usr/local/bin/git-retry clone https://aur.archlinux.org/paru.git
             fi
             cd paru
             makepkg -si --noconfirm --nocheck
@@ -275,6 +295,8 @@ jobs:
             echo "paru already installed, skipping build"
           fi
           EOF
+
+          echo -e "\n[bin]\nGit = /usr/local/bin/git-retry" >> /etc/paru.conf
 
       - name: Install and configure customizepkg
         if: steps.should_run.outputs.run == 'true'
@@ -294,6 +316,8 @@ jobs:
           echo "replace#global#_generic_release=false#_generic_release=true" > ~/.customizepkg/${AUR_PACKAGE}-wow64
           echo "replace#global#^_patchbase_tag=.*#_patchbase_tag=${CURRENT_TAG}" >> ~/.customizepkg/${AUR_PACKAGE}-wow64
           echo "replace#global#sha512sums+=.*#sha512sums+=('SKIP')" >> ~/.customizepkg/${AUR_PACKAGE}-wow64
+          # dependency of the non-wow64 package, doesn't build with C23 (default since GCC 15, and autoconf would add it back)
+          echo "replace#global#gcc -m32'#gcc -m32 -std=gnu17' ac_cv_prog_cc_c23=no" > ~/.customizepkg/lib32-aalib
           EOF
 
           echo -e "\n[bin]\nPreBuildCommand = customizepkg --modify" >> /etc/paru.conf
@@ -309,10 +333,30 @@ jobs:
           fi
           EOF
 
+      # the AUR package requires the exact libpcap version it was packaged for, so the regular (non-wow64) package's dependencies
+      # become unresolvable whenever libpcap is updated in the official repos first; build it separately without that restriction
+      - name: Install lib32-libpcap
+        if: steps.should_run.outputs.run == 'true'
+        run: |
+          sudo -u builder bash << EOF
+          set -e
+          if ! paru -Qiq lib32-libpcap 1>/dev/null; then
+            cd ${{ env.PARU_CACHE }}/clone
+            rm -rf lib32-libpcap
+            /usr/local/bin/git-retry clone https://aur.archlinux.org/lib32-libpcap.git
+            cd lib32-libpcap
+            sed -i 's|_name=.pkgver|_name|' PKGBUILD
+            paru -B -i --noconfirm --nocheck --mflags "--skippgpcheck" .
+          else
+            echo "lib32-libpcap already installed, skipping build"
+          fi
+          EOF
+
       - name: Build packages with compiler configuration
         if: steps.should_run.outputs.run == 'true'
         run: |
           sudo -u builder bash << EOF
+          set -e
           for suffix in "" "-wow64"; do
             cd ${{ env.PARU_CACHE }}/clone
             if [ ! -d "${AUR_PACKAGE}\${suffix}" ]; then
@@ -344,7 +388,7 @@ jobs:
 
       - name: Upload to release
         if: steps.should_run.outputs.run == 'true' && steps.metadata.outputs.release_id
-        uses: actions/github-script@v7
+        uses: actions/github-script@v9
         with:
           script: |
             const fs = require('fs').promises;
